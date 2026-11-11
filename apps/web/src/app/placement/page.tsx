@@ -6,6 +6,8 @@ import { AppliedJobsPanel } from '@/components/careers/AppliedJobsPanel';
 import { CareerHubHome } from '@/components/careers/CareerHubHome';
 import { ResumeBuilder } from '@/components/resume/ResumeBuilder';
 import { api } from '@/lib/api';
+import { getUser } from '@/lib/auth';
+import { userScopedStorageKey } from '@/lib/userScopedStorage';
 import type {
   CareerJob,
   CareerProfile,
@@ -17,7 +19,7 @@ import type {
 import { createJobApplication } from '@/types/careers';
 import styles from './placement.module.css';
 
-const STORAGE_KEY = 'careers-hub-local-v1';
+const storageKey = () => userScopedStorageKey('careers-hub-local-v1');
 
 type LocalState = {
   savedIds: string[];
@@ -49,7 +51,7 @@ function migrateApplications(parsed: Partial<LocalState>): Record<string, JobApp
 function loadLocal(): LocalState {
   if (typeof window === 'undefined') return defaultLocal;
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(storageKey());
     if (!raw) return defaultLocal;
     const parsed = JSON.parse(raw) as Partial<LocalState>;
     const applications = migrateApplications(parsed);
@@ -65,7 +67,7 @@ function loadLocal(): LocalState {
 }
 
 function saveLocal(state: LocalState) {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  localStorage.setItem(storageKey(), JSON.stringify(state));
 }
 
 function initials(name: string, fallback?: string) {
@@ -88,20 +90,52 @@ export default function PlacementCareerHubPage() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [local, setLocal] = useState<LocalState>(defaultLocal);
+  const [localHydrated, setLocalHydrated] = useState(false);
+  const [accountName, setAccountName] = useState('Candidate');
   const [editingPrefs, setEditingPrefs] = useState(false);
   const [prefDraft, setPrefDraft] = useState('');
+  const [roleDraft, setRoleDraft] = useState('');
+  const [experienceDraft, setExperienceDraft] = useState('');
 
   useEffect(() => {
-    setLocal(loadLocal());
+    const loadAccountState = () => {
+      setLocal(loadLocal());
+      setAccountName(getUser()?.username ?? 'Candidate');
+      setLocalHydrated(true);
+    };
+    loadAccountState();
+    window.addEventListener('auth-changed', loadAccountState);
+    return () => window.removeEventListener('auth-changed', loadAccountState);
   }, []);
 
+  const profileForRequest = useMemo<CareerProfile>(() => {
+    const overrides = local.profileOverride ?? {};
+    return {
+      name: overrides.name ?? accountName,
+      role: overrides.role ?? 'Software Engineer',
+      experience: overrides.experience ?? 'Not specified',
+      intent: overrides.intent ?? 'Open to opportunities',
+      remoteOk: overrides.remoteOk ?? true,
+      preferredLocations: overrides.preferredLocations?.length ? overrides.preferredLocations : ['Remote'],
+    };
+  }, [accountName, local.profileOverride]);
+
   useEffect(() => {
+    if (!localHydrated) return;
     let cancelled = false;
     (async () => {
       setLoading(true);
       setError(null);
       try {
-        const data = await api.get<CareersHubPack>('/careers/hub');
+        const params = new URLSearchParams({
+          name: profileForRequest.name,
+          role: profileForRequest.role,
+          experience: profileForRequest.experience,
+          intent: profileForRequest.intent,
+          remoteOk: String(profileForRequest.remoteOk),
+          preferredLocations: profileForRequest.preferredLocations.join('|'),
+        });
+        const data = await api.get<CareersHubPack>(`/careers/hub?${params.toString()}`);
         if (!cancelled) setPack(data);
       } catch (err) {
         if (!cancelled) setError(err instanceof Error ? err.message : 'Failed to load Career Hub');
@@ -112,7 +146,7 @@ export default function PlacementCareerHubPage() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [localHydrated, profileForRequest]);
 
   const updateLocal = (patch: Partial<LocalState>) => {
     setLocal((prev) => {
@@ -167,7 +201,7 @@ export default function PlacementCareerHubPage() {
     setRefreshing(true);
     setError(null);
     try {
-      const data = await api.post<CareersHubPack>('/careers/hub/refresh');
+      const data = await api.post<CareersHubPack>('/careers/hub/refresh', profileForRequest);
       setPack(data);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to refresh jobs');
@@ -218,6 +252,8 @@ export default function PlacementCareerHubPage() {
   const startEditPrefs = () => {
     if (!profile) return;
     setPrefDraft(profile.preferredLocations.join(', '));
+    setRoleDraft(profile.role);
+    setExperienceDraft(profile.experience);
     setEditingPrefs(true);
   };
 
@@ -230,6 +266,8 @@ export default function PlacementCareerHubPage() {
     updateLocal({
       profileOverride: {
         ...(local.profileOverride ?? {}),
+        role: roleDraft.trim() || profile.role,
+        experience: experienceDraft.trim() || profile.experience,
         preferredLocations: preferredLocations.length ? preferredLocations : profile.preferredLocations,
       },
     });
@@ -283,7 +321,7 @@ export default function PlacementCareerHubPage() {
           )}
 
           {mainTab === 'resume' && (
-            <ResumeBuilder seedName={profile?.name} seedRole={profile?.role} />
+            <ResumeBuilder seedName={getUser()?.username} seedRole={local.profileOverride?.role} />
           )}
 
           {mainTab === 'preferences' && profile && (
@@ -308,6 +346,30 @@ export default function PlacementCareerHubPage() {
                     <option>Open to opportunities</option>
                     <option>Not looking right now</option>
                   </select>
+                </div>
+                <div>
+                  <label className={styles.fieldLabel} htmlFor="preferred-role">Target role</label>
+                  <input
+                    id="preferred-role"
+                    className={styles.textInput}
+                    value={editingPrefs ? roleDraft : profile.role}
+                    onFocus={() => { if (!editingPrefs) startEditPrefs(); }}
+                    onChange={(event) => setRoleDraft(event.target.value)}
+                    onBlur={savePrefs}
+                    maxLength={160}
+                  />
+                </div>
+                <div>
+                  <label className={styles.fieldLabel} htmlFor="preferred-experience">Experience level</label>
+                  <input
+                    id="preferred-experience"
+                    className={styles.textInput}
+                    value={editingPrefs ? experienceDraft : profile.experience}
+                    onFocus={() => { if (!editingPrefs) startEditPrefs(); }}
+                    onChange={(event) => setExperienceDraft(event.target.value)}
+                    onBlur={savePrefs}
+                    maxLength={80}
+                  />
                 </div>
                 <div>
                   <label className={styles.fieldLabel} htmlFor="locations">

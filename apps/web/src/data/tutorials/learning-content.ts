@@ -273,8 +273,10 @@ export function getTutorialLearning(tutorialId: string): TutorialLearningContent
   return tutorialLearningById[tutorialId];
 }
 
+import { userScopedStorageKey } from '@/lib/userScopedStorage';
+
 export function coinsKey(courseId: string, tutorialId: string) {
-  return `coins:${courseId}:${tutorialId}`;
+  return userScopedStorageKey(`coins:${courseId}:${tutorialId}`);
 }
 
 export type CoinState = {

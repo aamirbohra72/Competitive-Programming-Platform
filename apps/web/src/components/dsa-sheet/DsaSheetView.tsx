@@ -20,8 +20,13 @@ export function DsaSheetView() {
   const [openTopics, setOpenTopics] = useState<Set<string>>(() => new Set(['foundation']));
 
   useEffect(() => {
-    setCompletedIds(loadCompletedIds());
-    setHydrated(true);
+    const loadAccountProgress = () => {
+      setCompletedIds(loadCompletedIds());
+      setHydrated(true);
+    };
+    loadAccountProgress();
+    window.addEventListener('auth-changed', loadAccountProgress);
+    return () => window.removeEventListener('auth-changed', loadAccountProgress);
   }, []);
 
   const total = useMemo(() => getTotalProblems(DSA_TOPICS), []);

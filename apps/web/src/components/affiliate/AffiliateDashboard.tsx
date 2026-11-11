@@ -25,6 +25,8 @@ type OverviewCourse = {
 };
 
 type OverviewPayload = {
+  enabled: boolean;
+  message?: string;
   userId: string | null;
   metrics: {
     studentsRegistered: number;
@@ -71,6 +73,7 @@ function buildCourseRows(
 export function AffiliateDashboard() {
   const [overview, setOverview] = useState<OverviewPayload | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
 
   const load = useCallback(async () => {
     setLoadError(null);
@@ -87,6 +90,8 @@ export function AffiliateDashboard() {
       setOverview(data);
     } catch {
       setLoadError('Network error loading affiliate data.');
+    } finally {
+      setLoading(false);
     }
   }, []);
 
@@ -132,6 +137,26 @@ export function AffiliateDashboard() {
     if (!overview?.courses?.length || !origin) return [];
     return buildCourseRows(overview.courses, origin, queryKey, ref);
   }, [overview?.courses, origin, queryKey, ref]);
+
+  if (loading) {
+    return (
+      <DashboardShell mainClassName="p-4 pb-16 md:p-8">
+        <p className="mx-auto max-w-6xl text-sm text-[var(--text-muted)]" role="status">Loading affiliate status…</p>
+      </DashboardShell>
+    );
+  }
+
+  if (loadError || overview?.enabled === false) {
+    return (
+      <DashboardShell mainClassName="p-4 pb-16 md:p-8">
+        <section className="mx-auto max-w-3xl rounded-lg border border-amber-300 bg-amber-50 p-6 text-amber-950" role={loadError ? 'alert' : 'status'}>
+          <h1 className="text-xl font-semibold">Affiliate program unavailable</h1>
+          <p className="mt-2 text-sm leading-6">{loadError ?? overview?.message ?? 'Affiliate tracking is not configured.'}</p>
+          <p className="mt-2 text-sm leading-6">No sales, commissions, or verification details are being recorded right now.</p>
+        </section>
+      </DashboardShell>
+    );
+  }
 
   const m = overview?.metrics;
 

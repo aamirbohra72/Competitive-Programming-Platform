@@ -3,7 +3,9 @@
  * Server AcceptedSolution / last submission remain the source of truth when signed in.
  */
 
-const draftKey = (challengeId: string) => `practice:draft:${challengeId}`;
+import { userScopedStorageKey } from '@/lib/userScopedStorage';
+
+const draftKey = (challengeId: string) => userScopedStorageKey(`practice:draft:${challengeId}`);
 
 export type PracticeDraft = {
   language: string;

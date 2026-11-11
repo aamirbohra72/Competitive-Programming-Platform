@@ -75,58 +75,23 @@ export const RESUME_TEMPLATES: {
 ];
 
 export function createEmptyResume(seed?: { name?: string; role?: string }): ResumeData {
-  const fullName = seed?.name?.trim() || 'Your Name';
-  const headline = seed?.role?.trim() || 'Software Engineer';
   return {
-    fullName,
-    headline,
-    email: 'you@email.com',
+    fullName: seed?.name?.trim() || '',
+    headline: seed?.role?.trim() || '',
+    email: '',
     phone: '',
-    location: 'Bangalore, India',
+    location: '',
     linkedin: '',
     github: '',
     leetcode: '',
     portfolio: '',
     summary: '',
-    skills: ['JavaScript', 'TypeScript', 'React', 'Node.js'],
-    tools: ['Git', 'VS Code'],
-    experience: [
-      {
-        id: 'exp-1',
-        company: 'Company Name',
-        title: headline,
-        location: 'Remote',
-        start: 'Jan 2023',
-        end: 'Present',
-        bullets: ['Describe a measurable achievement.', 'Add another impact-focused bullet.'],
-      },
-    ],
-    projects: [
-      {
-        id: 'proj-1',
-        name: 'Project Name',
-        tech: 'React, Node.js',
-        link: '',
-        bullets: ['What you built and the outcome.'],
-      },
-    ],
-    achievements: [
-      {
-        id: 'ach-1',
-        title: 'Employee of the Month',
-        year: '2024',
-        description: 'Recognized for delivering a high-impact feature ahead of schedule.',
-      },
-    ],
-    education: [
-      {
-        id: 'edu-1',
-        school: 'University Name',
-        degree: 'B.Tech Computer Science',
-        year: '2022',
-        details: '',
-      },
-    ],
+    skills: [],
+    tools: [],
+    experience: [],
+    projects: [],
+    achievements: [],
+    education: [],
   };
 }
 

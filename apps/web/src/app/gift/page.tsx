@@ -1,66 +1,37 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { DashboardShell } from '@/components/DashboardShell';
+import { api } from '@/lib/api';
 
-interface Course {
-  id: string;
+interface GiftProduct {
+  productId: string;
   title: string;
   description: string;
-  language: string;
-  validity: string;
-  image?: string;
+  amountPaise: number;
+  currency: string;
+  kind: 'course' | 'credit' | 'bundle';
 }
 
-// Mock course data - in production, this would come from your API
-const mockCourses: Course[] = [
-  {
-    id: '1',
-    title: 'Salaam DSA',
-    description: 'Master Data Structures and Algorithms with Salaam DSA hands-on coding, clear explanations, and real-world problem-solving.',
-    language: 'English',
-    validity: 'Lifetime',
-  },
-  {
-    id: '2',
-    title: 'Salaam Node.js',
-    description: 'From basics to advanced concepts, gain experience in building applications.',
-    language: 'English',
-    validity: 'Lifetime',
-  },
-  {
-    id: '3',
-    title: 'Salaam React',
-    description: 'Learn React from scratch and build modern web applications with hooks, context, and more.',
-    language: 'English',
-    validity: 'Lifetime',
-  },
-  {
-    id: '4',
-    title: 'JavaScript Fundamentals',
-    description: 'Master the fundamentals of JavaScript programming language.',
-    language: 'English',
-    validity: 'Lifetime',
-  },
-  {
-    id: '5',
-    title: 'System Design',
-    description: 'Learn to design scalable systems and ace your system design interviews.',
-    language: 'English',
-    validity: 'Lifetime',
-  },
-  {
-    id: '6',
-    title: 'Python for Beginners',
-    description: 'Start your programming journey with Python. Learn syntax, data structures, and more.',
-    language: 'English',
-    validity: 'Lifetime',
-  },
-];
-
 export default function GiftPage() {
+  const [courses, setCourses] = useState<GiftProduct[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [selectedCourses, setSelectedCourses] = useState<Set<string>>(new Set());
   const [expandedCourses, setExpandedCourses] = useState<Set<string>>(new Set());
+
+  useEffect(() => {
+    let cancelled = false;
+    void api.get<{ products: GiftProduct[] }>('/payments/products')
+      .then(({ products }) => {
+        if (!cancelled) setCourses(products.filter((product) => product.kind === 'course'));
+      })
+      .catch((cause) => {
+        if (!cancelled) setLoadError(cause instanceof Error ? cause.message : 'Could not load giftable courses.');
+      })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, []);
 
   const toggleCourseSelection = (courseId: string) => {
     const newSelected = new Set(selectedCourses);
@@ -82,7 +53,16 @@ export default function GiftPage() {
     setExpandedCourses(newExpanded);
   };
 
-  const selectedCoursesList = mockCourses.filter((course) => selectedCourses.has(course.id));
+  const selectedCoursesList = courses.filter((course) => selectedCourses.has(course.productId));
+
+  const shareSelectedCourses = () => {
+    if (selectedCoursesList.length === 0) return;
+    const courseLinks = selectedCoursesList
+      .map((course) => `${course.title}: ${window.location.origin}/learn/${encodeURIComponent(course.productId)}`)
+      .join('\n');
+    const message = `I picked these Codeforces courses for you:\n${courseLinks}`;
+    window.open(`https://wa.me/?text=${encodeURIComponent(message)}`, '_blank', 'noopener,noreferrer');
+  };
 
   return (
     <DashboardShell mainClassName="min-h-0 overflow-y-auto p-4 sm:p-8">
@@ -124,7 +104,7 @@ export default function GiftPage() {
               <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
                 {selectedCoursesList.map((course) => (
                   <div
-                    key={course.id}
+                    key={course.productId}
                     style={{
                       background: 'var(--surface-raised)',
                       padding: '1rem',
@@ -141,7 +121,7 @@ export default function GiftPage() {
                       <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>{course.description}</p>
                     </div>
                     <button
-                      onClick={() => toggleCourseSelection(course.id)}
+                      onClick={() => toggleCourseSelection(course.productId)}
                       style={{
                         background: 'transparent',
                         border: '1px solid #ef4444',
@@ -177,42 +157,26 @@ export default function GiftPage() {
                     <span style={{ color: 'var(--text-muted)' }}>Total Courses:</span>
                     <span style={{ fontWeight: '600' }}>{selectedCourses.size}</span>
                   </div>
-                  <button
-                    style={{
-                      width: '100%',
-                      background: '#22c55e',
-                      color: 'white',
-                      border: 'none',
-                      padding: '0.75rem',
-                      borderRadius: '6px',
-                      fontSize: '1rem',
-                      fontWeight: '600',
-                      cursor: 'pointer',
-                      marginTop: '1rem',
-                    }}
-                    onMouseEnter={(e) => {
-                      e.currentTarget.style.background = '#16a34a';
-                    }}
-                    onMouseLeave={(e) => {
-                      e.currentTarget.style.background = '#22c55e';
-                    }}
-                  >
-                    Proceed to Checkout
-                  </button>
+                  <p className="mt-3 text-sm text-[var(--text-muted)]">
+                    Gift checkout is not available yet. You can share these course links instead.
+                  </p>
                 </div>
               </div>
             )}
           </div>
 
           {/* Course Cards */}
+          {loading && <p className="mb-4 text-sm text-[var(--text-muted)]">Loading available courses…</p>}
+          {loadError && <p className="mb-4 text-sm text-red-700" role="alert">{loadError}</p>}
+          {!loading && !loadError && courses.length === 0 && <p className="mb-4 text-sm text-[var(--text-muted)]">No giftable courses are available.</p>}
           <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-            {mockCourses.map((course) => {
-              const isSelected = selectedCourses.has(course.id);
-              const isExpanded = expandedCourses.has(course.id);
+            {courses.map((course) => {
+              const isSelected = selectedCourses.has(course.productId);
+              const isExpanded = expandedCourses.has(course.productId);
 
               return (
                 <div
-                  key={course.id}
+                  key={course.productId}
                   style={{
                     background: 'var(--surface-raised)',
                     borderRadius: '8px',
@@ -276,12 +240,8 @@ export default function GiftPage() {
                     </p>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', marginTop: '0.5rem' }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: 'var(--text-muted)', fontSize: '0.875rem' }}>
-                        <span>Course Validity :</span>
-                        <span style={{ color: 'var(--text-theme)', fontWeight: '500' }}>{course.validity}</span>
-                      </div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: 'var(--text-muted)', fontSize: '0.875rem' }}>
-                        <span>🌐</span>
-                        <span>{course.language}</span>
+                        <span>Price :</span>
+                        <span style={{ color: 'var(--text-theme)', fontWeight: '500' }}>{course.currency} {(course.amountPaise / 100).toFixed(0)}</span>
                       </div>
                       <div
                         style={{
@@ -289,7 +249,7 @@ export default function GiftPage() {
                           cursor: 'pointer',
                           userSelect: 'none',
                         }}
-                        onClick={() => toggleCourseExpand(course.id)}
+                        onClick={() => toggleCourseExpand(course.productId)}
                       >
                         <div
                           style={{
@@ -332,7 +292,7 @@ export default function GiftPage() {
                     <input
                       type="checkbox"
                       checked={isSelected}
-                      onChange={() => toggleCourseSelection(course.id)}
+                      onChange={() => toggleCourseSelection(course.productId)}
                       style={{
                         width: '20px',
                         height: '20px',
@@ -346,8 +306,8 @@ export default function GiftPage() {
             })}
           </div>
 
-          {/* WhatsApp Button */}
-          <div
+          <button
+            type="button"
             style={{
               position: 'fixed',
               bottom: '2rem',
@@ -359,7 +319,8 @@ export default function GiftPage() {
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              cursor: 'pointer',
+              cursor: selectedCoursesList.length > 0 ? 'pointer' : 'not-allowed',
+              opacity: selectedCoursesList.length > 0 ? 1 : 0.55,
               boxShadow: '0 4px 12px rgba(0, 0, 0, 0.3)',
               zIndex: 1000,
               transition: 'transform 0.2s',
@@ -370,12 +331,13 @@ export default function GiftPage() {
             onMouseLeave={(e) => {
               e.currentTarget.style.transform = 'scale(1)';
             }}
-            onClick={() => {
-              window.open('https://wa.me/1234567890', '_blank');
-            }}
+            disabled={selectedCoursesList.length === 0}
+            title="Share selected courses on WhatsApp"
+            aria-label="Share selected courses on WhatsApp"
+            onClick={shareSelectedCourses}
           >
             <span style={{ fontSize: '2rem' }}>💬</span>
-          </div>
+          </button>
     </DashboardShell>
   );
 }

@@ -1,6 +1,7 @@
 import type { AssignmentQuestion } from '@/types/assignment';
 import { hldEdtechAssignment } from '@/data/assignments/hld-edtech';
 import { flattenAssignmentQuestions } from '@/types/assignment';
+import { userScopedStorageKey } from '@/lib/userScopedStorage';
 
 export interface CourseTutorial {
   id: string;
@@ -98,7 +99,7 @@ export type PracticeProgress = Record<
 >;
 
 export function progressKey(courseId: string, tutorialId: string) {
-  return `practice:${courseId}:${tutorialId}`;
+  return userScopedStorageKey(`practice:${courseId}:${tutorialId}`);
 }
 
 export function loadProgress(courseId: string, tutorialId: string): PracticeProgress {

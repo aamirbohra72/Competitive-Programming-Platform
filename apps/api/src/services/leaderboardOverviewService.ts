@@ -150,11 +150,27 @@ export async function getUserAggregateStats(userId: string): Promise<{
   };
 }
 
-export async function getGlobalLeaderboard(limit = 100): Promise<GlobalLeaderboardRow[]> {
-  const accepted = await prisma.submission.findMany({
-    where: { status: 'ACCEPTED' },
-    select: { userId: true, challengeId: true, score: true },
-  });
+type RankedGlobalUser = {
+  userId: string;
+  uniqueSolved: number;
+  acceptedSubmissions: number;
+  scoreSum: number;
+};
+
+const SEEDED_DEMO_EMAILS = ['admin@codeforces.com', 'user@codeforces.com'];
+
+async function getRankedGlobalUsers(): Promise<RankedGlobalUser[]> {
+  const [accepted, demoUsers] = await Promise.all([
+    prisma.submission.findMany({
+      where: { status: 'ACCEPTED' },
+      select: { userId: true, challengeId: true, score: true },
+    }),
+    prisma.user.findMany({
+      where: { email: { in: SEEDED_DEMO_EMAILS } },
+      select: { id: true },
+    }),
+  ]);
+  const demoUserIds = new Set(demoUsers.map((user) => user.id));
 
   const userMap = new Map<
     string,
@@ -162,6 +178,7 @@ export async function getGlobalLeaderboard(limit = 100): Promise<GlobalLeaderboa
   >();
 
   for (const row of accepted) {
+    if (demoUserIds.has(row.userId)) continue;
     let u = userMap.get(row.userId);
     if (!u) {
       u = { challenges: new Set(), scoreSum: 0, acceptedCount: 0 };
@@ -172,16 +189,17 @@ export async function getGlobalLeaderboard(limit = 100): Promise<GlobalLeaderboa
     u.acceptedCount++;
   }
 
-  const ranked = [...userMap.entries()]
+  return [...userMap.entries()]
     .map(([userId, v]) => ({
       userId,
       uniqueSolved: v.challenges.size,
       acceptedSubmissions: v.acceptedCount,
       scoreSum: v.scoreSum,
     }))
-    .sort((a, b) => b.uniqueSolved - a.uniqueSolved || b.scoreSum - a.scoreSum)
-    .slice(0, limit);
+    .sort((a, b) => b.uniqueSolved - a.uniqueSolved || b.scoreSum - a.scoreSum);
+}
 
+async function addLeaderboardUsernames(ranked: RankedGlobalUser[]): Promise<GlobalLeaderboardRow[]> {
   if (ranked.length === 0) return [];
 
   const users = await prisma.user.findMany({
@@ -200,6 +218,23 @@ export async function getGlobalLeaderboard(limit = 100): Promise<GlobalLeaderboa
   }));
 }
 
+export async function getGlobalLeaderboard(limit = 100): Promise<GlobalLeaderboardRow[]> {
+  const ranked = await getRankedGlobalUsers();
+  return addLeaderboardUsernames(ranked.slice(0, limit));
+}
+
+export async function getGlobalLeaderboardWithUserRank(
+  userId: string,
+  limit = 100,
+): Promise<{ leaderboard: GlobalLeaderboardRow[]; rank: number | null }> {
+  const ranked = await getRankedGlobalUsers();
+  const userIndex = ranked.findIndex((entry) => entry.userId === userId);
+  return {
+    leaderboard: await addLeaderboardUsernames(ranked.slice(0, limit)),
+    rank: userIndex === -1 ? null : userIndex + 1,
+  };
+}
+
 export async function getUserOverview(
   userId: string,
   year: number,
@@ -208,7 +243,13 @@ export async function getUserOverview(
   contributions: { year: number; totalSubmissions: number; days: { date: string; count: number }[] };
   streak: { current: number; longest: number };
 }> {
-  const { byBucket, challengeDifficulty } = await buildChallengeTotals();
+  const [{ byBucket, challengeDifficulty }, learningStreak] = await Promise.all([
+    buildChallengeTotals(),
+    prisma.learningStreak.findUnique({
+      where: { userId },
+      select: { currentStreak: true, longestStreak: true },
+    }),
+  ]);
 
   const acceptedRows = await prisma.submission.findMany({
     where: { userId, status: 'ACCEPTED' },
@@ -247,8 +288,8 @@ export async function getUserOverview(
     practiceByDifficulty: practice,
     contributions: { year, totalSubmissions, days },
     streak: {
-      current: currentStreakFromToday(activityDays),
-      longest: longestStreakFromSortedDayKeys(sortedKeys),
+      current: learningStreak?.currentStreak ?? currentStreakFromToday(activityDays),
+      longest: learningStreak?.longestStreak ?? longestStreakFromSortedDayKeys(sortedKeys),
     },
   };
 }

@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
+import { userScopedStorageKey } from '@/lib/userScopedStorage';
 import {
   CAREER_CHECKLIST_SECTIONS,
   flattenChecklistTasks,
@@ -10,7 +11,7 @@ import {
 } from '@/data/careers/checklist';
 import styles from '@/app/placement/placement.module.css';
 
-const HOME_STORAGE_KEY = 'career-hub-home-v1';
+const homeStorageKey = () => userScopedStorageKey('career-hub-home-v1');
 
 type HomeState = {
   completedIds: string[];
@@ -20,7 +21,7 @@ type HomeState = {
 };
 
 const defaultHome: HomeState = {
-  completedIds: ['cert-video', 'resume-importance', 'resume-builder'],
+  completedIds: [],
   designation: 'Frontend/Full-stack',
   readiness: 'Interested; Ready to Interview',
   openSections: ['certification', 'readiness'],
@@ -29,7 +30,7 @@ const defaultHome: HomeState = {
 function loadHome(): HomeState {
   if (typeof window === 'undefined') return defaultHome;
   try {
-    const raw = localStorage.getItem(HOME_STORAGE_KEY);
+    const raw = localStorage.getItem(homeStorageKey());
     if (!raw) return defaultHome;
     return { ...defaultHome, ...JSON.parse(raw) };
   } catch {
@@ -59,14 +60,18 @@ export function CareerHubHome({ onNavigateTab }: Props) {
   const [hydrated, setHydrated] = useState(false);
 
   useEffect(() => {
-    const loaded = loadHome();
-    setHome(loaded);
-    setHydrated(true);
+    const loadAccountHome = () => {
+      setHome(loadHome());
+      setHydrated(true);
+    };
+    loadAccountHome();
+    window.addEventListener('auth-changed', loadAccountHome);
+    return () => window.removeEventListener('auth-changed', loadAccountHome);
   }, []);
 
   useEffect(() => {
     if (!hydrated) return;
-    localStorage.setItem(HOME_STORAGE_KEY, JSON.stringify(home));
+    localStorage.setItem(homeStorageKey(), JSON.stringify(home));
   }, [home, hydrated]);
 
   const sections = useMemo(() => {

@@ -13,6 +13,7 @@ export type CertificateCourse = {
 };
 
 export const CERTIFICATE_COURSES: CertificateCourse[] = [
+  { id: 'fde-bootcamp', productId: 'fde-bootcamp', title: 'FDE Bootcamp', href: '/learn/fde-bootcamp' },
   { id: '1', productId: '1', title: 'Salaam DSA', href: '/learn/1' },
   { id: '2', productId: '2', title: 'Salaam Node.js', href: '/learn/2' },
   { id: '3', productId: '5', title: 'Salaam Frontend System Design', href: '/learn/5' },
@@ -22,8 +23,10 @@ export const CERTIFICATE_COURSES: CertificateCourse[] = [
   { id: '7', productId: 'masterclass', title: 'Masterclasses', href: '/learn' },
 ];
 
-const completedKey = (courseId: string) => `certificate:completed:${courseId}`;
-const enrolledKey = (productId: string) => `enrolled:course:${productId}`;
+import { userScopedStorageKey } from '@/lib/userScopedStorage';
+
+const completedKey = (courseId: string) => userScopedStorageKey(`certificate:completed:${courseId}`);
+const enrolledKey = (productId: string) => `${userScopedStorageKey('enrolled:course')}:${productId}`;
 
 export function isCourseCompleted(productId: string): boolean {
   if (typeof window === 'undefined') return false;

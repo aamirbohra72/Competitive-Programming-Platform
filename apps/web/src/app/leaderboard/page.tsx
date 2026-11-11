@@ -112,7 +112,11 @@ export default function LeaderboardPage() {
                 {data.me?.rank != null ? (
                   <p className="mt-1 text-sm text-green-700">Platform rank #{data.me.rank}</p>
                 ) : data.me ? (
-                  <p className="mt-1 text-sm text-[var(--text-muted)]">Outside top 100 — keep solving!</p>
+                  <p className="mt-1 text-sm text-[var(--text-muted)]">
+                    {data.me.uniqueSolved === 0
+                      ? 'Solve an accepted problem to get ranked.'
+                      : 'This account is excluded from the public leaderboard.'}
+                  </p>
                 ) : (
                   <p className="mt-1 text-sm text-[var(--text-muted)]">
                     <Link href="/sign-in" className="text-green-700 hover:underline">

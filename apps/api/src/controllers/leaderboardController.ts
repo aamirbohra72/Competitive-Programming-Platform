@@ -4,6 +4,7 @@ import { AuthRequest } from '../middleware/auth';
 import { getLeaderboard, getUserRank } from '../services/redisService';
 import {
   getGlobalLeaderboard,
+  getGlobalLeaderboardWithUserRank,
   getUserAggregateStats,
   getUserOverview,
 } from '../services/leaderboardOverviewService';
@@ -33,7 +34,7 @@ export const leaderboardController = {
       return;
     }
 
-    const globalLeaderboard = await getGlobalLeaderboard(100);
+    const { leaderboard: globalLeaderboard, rank } = await getGlobalLeaderboardWithUserRank(user.id, 100);
     const myRow = globalLeaderboard.find((r) => r.userId === user.id);
     const personal = await getUserOverview(user.id, year);
     const agg = myRow
@@ -49,7 +50,7 @@ export const leaderboardController = {
       user: {
         userId: user.id,
         username: user.username,
-        rank: myRow?.rank ?? null,
+        rank,
         uniqueSolved: agg.uniqueSolved,
         acceptedSubmissions: agg.acceptedSubmissions,
         scoreSum: agg.scoreSum,
@@ -66,9 +67,8 @@ export const leaderboardController = {
         ? parseInt(yearRaw, 10)
         : new Date().getFullYear();
 
-    const globalLeaderboard = await getGlobalLeaderboard(100);
-
     if (!req.user?.userId) {
+      const globalLeaderboard = await getGlobalLeaderboard(100);
       res.json({
         year,
         globalLeaderboard,
@@ -79,6 +79,7 @@ export const leaderboardController = {
     }
 
     const userId = req.user.userId;
+    const { leaderboard: globalLeaderboard, rank } = await getGlobalLeaderboardWithUserRank(userId, 100);
     const user = await prisma.user.findUnique({
       where: { id: userId },
       select: { id: true, username: true },
@@ -100,7 +101,7 @@ export const leaderboardController = {
       me: {
         userId,
         username: user?.username ?? 'You',
-        rank: myRow?.rank ?? null,
+        rank,
         uniqueSolved: agg.uniqueSolved,
         acceptedSubmissions: agg.acceptedSubmissions,
         scoreSum: agg.scoreSum,

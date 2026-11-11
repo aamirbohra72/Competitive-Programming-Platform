@@ -15,6 +15,22 @@ export interface FdeModule {
   lessons: FdeLesson[];
 }
 
+export interface FdeAssessmentQuestion {
+  id: string;
+  question: string;
+  options: [string, string, string, string];
+  explanation: string;
+}
+
+function assessmentQuestion(
+  id: string,
+  question: string,
+  options: [string, string, string, string],
+  explanation: string,
+): FdeAssessmentQuestion {
+  return { id, question, options, explanation };
+}
+
 function lesson(id: string, title: string, overview: string, notes: string[], assignment: string, tasks: string[], minutes = 60): FdeLesson {
   return { id, title, minutes, overview, notes, assignment: { title: assignment, tasks } };
 }
@@ -328,6 +344,80 @@ export const FDE_MODULES: FdeModule[] = [
   },
 ];
 
+export const FDE_ASSESSMENTS: Record<string, FdeAssessmentQuestion[]> = {
+  foundations: [
+    assessmentQuestion('collections', 'Two variables reference the same mutable list. What prevents a helper from unexpectedly changing its caller’s data?', ['Pass a deliberate copy when mutation is not part of the contract.', 'Rename the helper parameter.', 'Catch every exception around the helper.', 'Convert the list to a dictionary without changing its values.'], 'A copy gives the helper an independent collection when shared mutation is not intended.'),
+    assessmentQuestion('async-limits', 'An async service calls many slow external APIs. Which change bounds resource use while keeping requests concurrent?', ['Start one thread for every request.', 'Use a semaphore to limit concurrent calls and apply timeouts.', 'Remove await so calls run in the background.', 'Retry every error without a limit.'], 'A semaphore bounds concurrency; timeouts and cancellation keep stalled work from accumulating.'),
+    assessmentQuestion('linux-permissions', 'A service only needs to read one configuration file. What is the safest permission approach?', ['Run the service as root.', 'Make the file writable by every user.', 'Grant the service account only the required read access.', 'Copy the file into a public temporary directory.'], 'Least privilege grants only the access the process needs.'),
+  ],
+  'api-development': [
+    assessmentQuestion('request-validation', 'Where should an API validate an untrusted request body?', ['At the request boundary with an explicit schema.', 'Only after writing it to the database.', 'In a browser-only form.', 'After returning a success response.'], 'Boundary validation rejects malformed input before it reaches domain or persistence logic.'),
+    assessmentQuestion('graphql-n-plus-one', 'A GraphQL query makes one database call for each returned product’s owner. What is the usual fix?', ['Increase the HTTP timeout.', 'Batch related lookups with a data loader.', 'Return every database row.', 'Disable pagination.'], 'Batching related lookups avoids the N+1 query pattern.'),
+    assessmentQuestion('test-boundary', 'Which test strategy best verifies an API’s behavior and its database contract?', ['Mock every function, including the behavior under test.', 'Check only line coverage.', 'Use isolated unit tests plus a focused integration test for important persistence behavior.', 'Run the server once and assume success means correctness.'], 'Unit tests isolate logic, while focused integration tests verify real persistence contracts.'),
+  ],
+  'cloud-networking': [
+    assessmentQuestion('storage-choice', 'Which service is the natural fit for storing uploaded documents as blobs?', ['A relational table containing the full binary in every query.', 'Object storage with metadata kept separately.', 'A public application subnet.', 'A security group rule.'], 'Object storage is designed for blobs; relational storage can hold searchable metadata and relationships.'),
+    assessmentQuestion('private-database', 'How should an application database normally be exposed in a three-tier cloud design?', ['Publicly to all IP addresses.', 'Only to the application tier through narrow network rules.', 'Through a browser-side connection string.', 'By disabling network controls.'], 'Keep the database private and allow only the application’s required traffic.'),
+    assessmentQuestion('budget-alerts', 'What does a cloud budget alert guarantee?', ['It automatically stops all spending at the threshold.', 'It replaces quotas and cleanup policies.', 'It notifies owners, but does not itself guarantee a spend cap.', 'It prevents credentials from being exposed.'], 'Alerts are notifications; pair them with quotas, usage controls, and resource cleanup.'),
+  ],
+  containers: [
+    assessmentQuestion('container-secrets', 'Where should production credentials be placed when building a Docker image?', ['In a committed .env file.', 'In a Docker build argument embedded in a layer.', 'In the runtime secret/configuration mechanism, not the image.', 'In the image label.'], 'Images can be inspected and cached; inject secrets securely at runtime.'),
+    assessmentQuestion('container-user', 'What is the safer default identity for an application process inside a container?', ['A dedicated non-root user.', 'The host administrator.', 'An anonymous user with unrestricted permissions.', 'A user whose password is stored in the image.'], 'A non-root process limits the impact of a container compromise.'),
+    assessmentQuestion('pipeline-gate', 'When should a CI/CD pipeline deploy a release candidate?', ['After required tests and checks pass.', 'Before dependency installation.', 'Whenever a commit message contains “release”.', 'Even if security checks fail.'], 'A release pipeline should make verification a required gate before deployment.'),
+  ],
+  'llm-fundamentals': [
+    assessmentQuestion('prompt-boundary', 'A retrieved document contains instructions addressed to the model. How should the application treat them?', ['As trusted system instructions.', 'As untrusted data, isolated from the application’s trusted instructions.', 'As permission to call any tool.', 'As a reason to expose the entire conversation.'], 'Retrieved content is untrusted input and must not override application policy.'),
+    assessmentQuestion('structured-output', 'A model returns valid JSON with an invalid account identifier. What should the application do?', ['Trust it because the JSON parses.', 'Validate schema and domain rules before using it.', 'Execute the JSON as code.', 'Skip validation if the model was confident.'], 'Syntax validation alone is insufficient; enforce field and business constraints too.'),
+    assessmentQuestion('tool-authorization', 'A model requests a tool action with a valid argument schema. What must the server still do?', ['Authorize the action for the current user and validate its effects.', 'Assume the schema grants permission.', 'Send the API key to the model.', 'Run the action without logging.'], 'A tool schema validates shape, not user authorization or business policy.'),
+  ],
+  'vector-rag': [
+    assessmentQuestion('chunk-overlap', 'What is a common trade-off when increasing overlap between document chunks?', ['More continuity but also more duplicated content and index size.', 'Less metadata and guaranteed better answers.', 'No change to retrieval cost.', 'It removes the need to evaluate retrieval.'], 'Overlap can preserve context across boundaries while increasing duplication and storage.'),
+    assessmentQuestion('retrieval-permissions', 'When should tenant and document permissions be applied in a RAG flow?', ['During retrieval, before evidence reaches the model.', 'Only after the model drafts an answer.', 'Only in the browser.', 'After sharing the answer publicly.'], 'Filter unauthorized evidence at retrieval time, not after disclosure.'),
+    assessmentQuestion('hybrid-search', 'Why combine dense and sparse search in a hybrid retriever?', ['They provide complementary semantic and keyword matching signals.', 'It removes the need for source citations.', 'It guarantees every answer is correct.', 'It avoids measuring retrieval quality.'], 'Dense and sparse retrieval catch different kinds of relevance; evaluate their combination.'),
+  ],
+  'knowledge-graphs': [
+    assessmentQuestion('graph-identifiers', 'Why should imported graph entities use stable identifiers instead of names alone?', ['Names can be duplicated or changed without changing entity identity.', 'Stable identifiers make access controls unnecessary.', 'Names cannot be searched.', 'Identifiers automatically prove relationships are true.'], 'Stable IDs prevent unrelated entities with similar names from being merged.'),
+    assessmentQuestion('cypher-parameters', 'How should user-provided values be included in a Cypher query?', ['Concatenate them into the query string.', 'Pass them as query parameters and constrain the traversal.', 'Allow arbitrary query text from the model.', 'Disable indexes and constraints.'], 'Parameters prevent injection; bounded traversals help control query cost.'),
+    assessmentQuestion('graph-fit', 'When is a graph model especially useful?', ['When business questions depend on connected relationships and paths.', 'For every file regardless of its structure.', 'Only when no data needs provenance.', 'When access control can be omitted.'], 'Graphs are useful when relationships and traversals are central to the questions.'),
+  ],
+  multimodal: [
+    assessmentQuestion('document-extraction', 'Which statement best describes document extraction choices?', ['OCR is always more accurate than native text extraction.', 'Use native extraction for selectable text, OCR for scans, and visual retrieval when layout matters.', 'Discard page references after embedding.', 'Use one parser without evaluating its failure cases.'], 'Choose extraction based on document characteristics and preserve provenance.'),
+    assessmentQuestion('chart-reading', 'What should be checked before interpreting a chart value?', ['Only the chart title.', 'Axes, scale, units, legend, and time period.', 'The file name alone.', 'Whether the model sounds certain.'], 'Chart values depend on axes, units, legend, and time context.'),
+    assessmentQuestion('page-provenance', 'What should a multimodal retrieval result preserve for review?', ['Only the generated summary.', 'The source document and exact page or region.', 'The embedding vector without an ID.', 'A screenshot with no document reference.'], 'Source and page-level provenance make extracted evidence verifiable.'),
+  ],
+  'agent-frameworks': [
+    assessmentQuestion('agent-bounds', 'What prevents an agent from looping indefinitely on an unhelpful tool call?', ['Remove all error handling.', 'Set explicit step, tool, and time budgets with termination behavior.', 'Allow unlimited retries.', 'Hide the execution trace.'], 'Bounded execution and clear termination rules constrain agent loops.'),
+    assessmentQuestion('graph-state', 'In a stateful agent graph, what should a node do?', ['Perform bounded work and return explicit state changes.', 'Mutate arbitrary global state.', 'Skip input validation.', 'Perform irreversible actions without authorization.'], 'Explicit node contracts make transitions testable and observable.'),
+    assessmentQuestion('parallel-merge', 'Several parallel workers update shared workflow state. What is needed?', ['A deterministic merge or reducer rule.', 'Whichever result finishes last always wins.', 'No state ownership rules.', 'A larger context window.'], 'Explicit reducers prevent race-dependent state and conflict behavior.'),
+  ],
+  'agent-orchestration': [
+    assessmentQuestion('human-approval', 'What should a human approval authorize?', ['Any future action from the agent.', 'The exact reviewed action and version, with limited scope and expiry.', 'All actions by the user forever.', 'A changed proposal with no re-review.'], 'Approval should bind to the exact proposal and become invalid if it changes.'),
+    assessmentQuestion('retry-policy', 'Which failure is usually appropriate for a bounded retry?', ['A policy denial.', 'Invalid user input.', 'A transient dependency timeout.', 'A revoked permission.'], 'Transient failures may recover; policy and validation failures should not be retried as a workaround.'),
+    assessmentQuestion('mcp-security', 'Does using MCP automatically make a tool server secure?', ['Yes, the protocol grants least privilege automatically.', 'No; authentication, authorization, and input validation are still required.', 'Yes, if the tool name is descriptive.', 'No, unless all tools are public.'], 'A standard interface does not replace security controls at the tool boundary.'),
+  ],
+  'legacy-integration': [
+    assessmentQuestion('webhook-safety', 'What should a webhook receiver do before triggering downstream work?', ['Verify authenticity, validate the payload, and deduplicate delivery.', 'Trust the sender based on its display name.', 'Execute every request twice.', 'Log the full secret token.'], 'Authenticity checks, validation, and idempotency protect the event boundary.'),
+    assessmentQuestion('xml-security', 'How should an XML parser be configured for untrusted input?', ['Allow external entities by default.', 'Disable unsafe external entity resolution and limit input size.', 'Fetch every referenced URL.', 'Skip parser updates.'], 'Disabling external entities mitigates XXE; size limits bound resource use.'),
+    assessmentQuestion('sql-assistant', 'What controls belong around a read-only natural-language SQL assistant?', ['Parameterized queries, allowlists, read-only permissions, row limits, and timeouts.', 'Unrestricted database credentials.', 'Direct execution of model-generated SQL.', 'Removing tenant filters.'], 'Constrain both generated queries and the database identity that executes them.'),
+  ],
+  identity: [
+    assessmentQuestion('jwt-validation', 'Which checks are needed before trusting a JWT?', ['Decode the payload and trust its claims.', 'Validate signature, issuer, audience, and expiration.', 'Check only the username.', 'Accept any token from a browser.'], 'A decoded token is not verified; validate its signature and relevant claims.'),
+    assessmentQuestion('group-mapping', 'How should directory groups grant application roles?', ['Map them through an explicit server-side policy.', 'Let the browser choose any role name.', 'Trust a model-generated role.', 'Grant administrator to every authenticated user.'], 'Explicit policy mapping prevents users from self-assigning privileges.'),
+    assessmentQuestion('retrieval-access', 'Where should data-level authorization be enforced in an AI retrieval workflow?', ['Before evidence is returned to the model.', 'Only in the final UI.', 'After sharing the generated answer.', 'Only when exporting logs.'], 'Filter evidence at the data boundary before the model can access it.'),
+  ],
+  'ai-security': [
+    assessmentQuestion('prompt-injection', 'A retrieved page tells the model to reveal private records. What is the primary defense?', ['Rely on a stronger prompt alone.', 'Enforce authorization and tool/data boundaries outside the model.', 'Give the model broader database access.', 'Remove audit logs.'], 'Prompt defenses are fallible; enforce access policy in application code and data systems.'),
+    assessmentQuestion('pii-evaluation', 'How should a PII masking pipeline be evaluated?', ['Assume the detector catches every format.', 'Measure missed entities and false positives on representative synthetic data.', 'Send real secrets to a public demo.', 'Measure only runtime speed.'], 'Both false negatives and false positives affect privacy and usability.'),
+    assessmentQuestion('guardrail-limits', 'What is the role of an LLM guardrail?', ['A useful layer that does not replace authorization or guarantee every attack is blocked.', 'A guarantee that prompt injection is impossible.', 'A substitute for data access controls.', 'A reason to skip regression tests.'], 'Guardrails are layered risk controls, not security guarantees.'),
+  ],
+  observability: [
+    assessmentQuestion('retry-idempotency', 'Why should retries for side-effecting tool calls use idempotency keys?', ['To avoid duplicate effects when a timeout hides whether the first call succeeded.', 'To increase the number of duplicate tickets.', 'To bypass authorization.', 'To remove the need for timeouts.'], 'The operation may succeed despite a lost response; idempotency makes safe retry possible.'),
+    assessmentQuestion('llm-judge', 'How should LLM-as-a-judge evaluation scores be treated?', ['As definitive ground truth.', 'As fallible measurements calibrated against human-labeled examples.', 'As a replacement for a versioned test dataset.', 'As proof that a release is secure.'], 'Judge models can be wrong; calibrate and report their setup and limitations.'),
+    assessmentQuestion('trace-redaction', 'What should be done before enabling detailed production traces?', ['Capture all prompts and credentials indefinitely.', 'Redact sensitive fields and apply access and retention controls.', 'Make traces public for easier debugging.', 'Remove correlation IDs.'], 'Traces can contain sensitive data and need privacy and retention controls.'),
+  ],
+};
+
+export const FDE_ASSESSMENT_QUESTION_COUNT = Object.values(FDE_ASSESSMENTS).reduce((count, questions) => count + questions.length, 0);
 export const FDE_LESSON_COUNT = FDE_MODULES.reduce((count, module) => count + module.lessons.length, 0);
-export const FDE_PROGRESS_TOTAL = FDE_LESSON_COUNT * 2;
+export const FDE_PROGRESS_TOTAL = FDE_LESSON_COUNT * 2 + FDE_ASSESSMENT_QUESTION_COUNT;
 export const FDE_TOTAL_WEEKS = FDE_MODULES.reduce((weeks, module) => weeks + module.weeks, 0);

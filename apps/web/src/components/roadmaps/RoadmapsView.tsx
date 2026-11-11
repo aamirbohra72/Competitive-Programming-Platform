@@ -138,6 +138,8 @@ export function RoadmapsView() {
 
   useEffect(() => {
     void refresh();
+    window.addEventListener('auth-changed', refresh);
+    return () => window.removeEventListener('auth-changed', refresh);
   }, [refresh]);
 
   return (

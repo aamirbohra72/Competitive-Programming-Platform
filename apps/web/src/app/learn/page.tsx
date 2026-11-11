@@ -15,13 +15,12 @@ interface Course {
   id: string;
   title: string;
   description: string;
-  rating: number;
-  reviews: number;
   language: string;
   isPremium: boolean;
   category: string;
   image?: string;
   imageAlt: string;
+  priceLabel?: string;
 }
 
 interface GeneratedCourseSummary {
@@ -45,24 +44,15 @@ type CatalogProduct = {
   grantsProductIds?: string[];
 };
 
-const COURSE_LABELS: Record<string, string> = {
-  '1': 'Salaam DSA',
-  '2': 'Salaam Node.js',
-  '3': 'Salaam React',
-  '5': 'System Design',
-};
-
 function formatInr(paise: number) {
   return `₹${(paise / 100).toFixed(0)}`;
 }
 
-const mockCourses: Course[] = [
+const FREE_COURSES: Course[] = [
   {
     id: 'fde-bootcamp',
     title: 'FDE Bootcamp',
     description: '14 modules · 44 lessons · Python, cloud, RAG, agents, enterprise security, and two capstones. Learning notes and practical assignments throughout.',
-    rating: 0,
-    reviews: 0,
     language: 'English',
     isPremium: false,
     category: 'Enterprise AI',
@@ -70,50 +60,9 @@ const mockCourses: Course[] = [
     imageAlt: 'Engineers collaborating at a laptop workstation',
   },
   {
-    id: '1',
-    title: 'Salaam DSA',
-    description:
-      '6 modules · arrays to DP — notes, flashcards, and quizzes for interview patterns.',
-    rating: 4.9,
-    reviews: 1000,
-    language: 'English',
-    isPremium: true,
-    category: 'DSA',
-    image: 'https://images.unsplash.com/photo-1635070041078-e363dbe005cb?auto=format&fit=crop&w=1000&q=85',
-    imageAlt: 'Mathematical equations illustrating algorithmic problem solving',
-  },
-  {
-    id: '2',
-    title: 'Salaam Node.js',
-    description:
-      '6 modules · Express, Prisma, auth, caching, and production Node patterns.',
-    rating: 4.8,
-    reviews: 2000,
-    language: 'English',
-    isPremium: true,
-    category: 'Backend',
-    image: 'https://images.unsplash.com/photo-1558494949-ef010cbdcc31?auto=format&fit=crop&w=1000&q=85',
-    imageAlt: 'Server racks powering backend applications',
-  },
-  {
-    id: '3',
-    title: 'Salaam React',
-    description:
-      '6 modules · hooks, routing, performance, and Next.js mental models with practice.',
-    rating: 4.9,
-    reviews: 1500,
-    language: 'English',
-    isPremium: true,
-    category: 'Frontend',
-    image: 'https://images.unsplash.com/photo-1555066931-4365d14bab8c?auto=format&fit=crop&w=1000&q=85',
-    imageAlt: 'A developer workstation with application code on screen',
-  },
-  {
     id: '4',
     title: 'JavaScript Fundamentals',
     description: 'Free · 4 modules covering language basics, async JS, and browser patterns.',
-    rating: 4.7,
-    reviews: 800,
     language: 'English',
     isPremium: false,
     category: 'Frontend',
@@ -121,23 +70,9 @@ const mockCourses: Course[] = [
     imageAlt: 'Source code displayed in a programming editor',
   },
   {
-    id: '5',
-    title: 'System Design',
-    description: '3 deep HLD sessions · capacity, storage, caching, queues, and reliability.',
-    rating: 4.8,
-    reviews: 1200,
-    language: 'English',
-    isPremium: true,
-    category: 'System Design',
-    image: 'https://images.unsplash.com/photo-1518770660439-4636190af475?auto=format&fit=crop&w=1000&q=85',
-    imageAlt: 'Connected electronic components illustrating system architecture',
-  },
-  {
     id: '6',
     title: 'Python for Beginners',
     description: 'Free · 4 modules from core data types to asyncio and simple APIs.',
-    rating: 4.6,
-    reviews: 600,
     language: 'English',
     isPremium: false,
     category: 'Programming',
@@ -150,6 +85,9 @@ type FilterType = 'all' | 'paid' | 'free' | 'career' | 'mine';
 
 export default function LearnPage() {
   const [activeFilter, setActiveFilter] = useState<FilterType>('all');
+  const [paidCourses, setPaidCourses] = useState<Course[]>([]);
+  const [catalogLoading, setCatalogLoading] = useState(true);
+  const [catalogError, setCatalogError] = useState('');
   const [generatedCourses, setGeneratedCourses] = useState<GeneratedCourseSummary[]>([]);
   const [generatedLoading, setGeneratedLoading] = useState(false);
   const [generatedError, setGeneratedError] = useState('');
@@ -159,6 +97,29 @@ export default function LearnPage() {
   const [payingId, setPayingId] = useState<string | null>(null);
   const [payError, setPayError] = useState('');
   const [progressById, setProgressById] = useState<Record<string, number>>({});
+
+  useEffect(() => {
+    let cancelled = false;
+    void api.get<{ products: CatalogProduct[] }>('/payments/products')
+      .then(({ products }) => {
+        if (cancelled) return;
+        setPaidCourses(products.filter((product) => product.kind === 'course').map((product) => ({
+          id: product.productId,
+          title: product.title,
+          description: product.description,
+          language: 'English',
+          isPremium: true,
+          category: 'Course',
+          imageAlt: product.title,
+          priceLabel: formatInr(product.amountPaise),
+        })));
+      })
+      .catch((cause) => {
+        if (!cancelled) setCatalogError(cause instanceof Error ? cause.message : 'Could not load course catalog.');
+      })
+      .finally(() => { if (!cancelled) setCatalogLoading(false); });
+    return () => { cancelled = true; };
+  }, []);
 
   useEffect(() => {
     if (!getToken()) return;
@@ -306,13 +267,14 @@ export default function LearnPage() {
     };
   }, [activeFilter]);
 
+  const allCourses = [...FREE_COURSES, ...paidCourses];
   const filteredCourses =
     activeFilter === 'all'
-      ? mockCourses
+      ? allCourses
       : activeFilter === 'paid'
-        ? mockCourses.filter((c) => c.isPremium)
+        ? allCourses.filter((c) => c.isPremium)
         : activeFilter === 'free'
-          ? mockCourses.filter((c) => !c.isPremium)
+          ? allCourses.filter((c) => !c.isPremium)
           : [];
 
   const filters: { label: string; value: FilterType; key: string }[] = [
@@ -629,7 +591,7 @@ export default function LearnPage() {
                       }}
                     >
                       {grants.map((id) => (
-                        <li key={id}>{COURSE_LABELS[id] ?? `Course ${id}`}</li>
+                        <li key={id}>{allCourses.find((course) => course.id === id)?.title ?? `Course ${id}`}</li>
                       ))}
                     </ul>
                     <div
@@ -684,6 +646,8 @@ export default function LearnPage() {
           {payError && (
             <p style={{ color: '#f87171', marginBottom: '1rem' }}>{payError}</p>
           )}
+          {catalogError && <p role="alert" style={{ color: '#b91c1c', marginBottom: '1rem' }}>{catalogError}</p>}
+          {catalogLoading && <p style={{ color: 'var(--text-muted)', marginBottom: '1rem' }}>Loading paid courses…</p>}
           <div
             style={{
               display: 'grid',
@@ -817,24 +781,9 @@ export default function LearnPage() {
                       >
                         {course.language}
                       </span>
-                      <div
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '0.25rem',
-                          color: '#fbbf24',
-                        }}
-                      >
-                        {course.reviews > 0 ? <><span style={{ fontSize: '0.9rem' }}>⭐</span>
-                        <span style={{ fontSize: '0.875rem', fontWeight: '600' }}>{course.rating}</span>
-                        <span style={{ fontSize: '0.75rem', color: '#b0b0b0', marginLeft: '0.25rem' }}>
-                          (
-                          {course.reviews > 1000
-                            ? `${(course.reviews / 1000).toFixed(1)}K`
-                            : course.reviews}{' '}
-                          Reviews)
-                        </span></> : <span style={{ color: '#008cff', fontSize: '0.8rem', fontWeight: 600 }}>New course</span>}
-                      </div>
+                      <span style={{ color: 'var(--text-muted)', fontSize: '0.8rem', fontWeight: 600 }}>
+                        {course.isPremium ? `Paid · ${course.priceLabel ?? ''}` : 'Free'}
+                      </span>
                     </div>
 
                     <p

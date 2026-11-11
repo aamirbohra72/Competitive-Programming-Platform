@@ -1,3 +1,5 @@
+import { userScopedStorageKey } from '@/lib/userScopedStorage';
+
 export type LearningStreak = {
   currentStreak: number;
   longestStreak: number;
@@ -72,7 +74,7 @@ export const CATALOG_TOTALS: Record<string, number> = {
 
 export function syncStreakToLocal(streak: LearningStreak) {
   if (typeof window === 'undefined') return;
-  localStorage.setItem('streak', String(streak.currentStreak || 0));
+  localStorage.setItem(userScopedStorageKey('streak'), String(streak.currentStreak || 0));
   window.dispatchEvent(new CustomEvent('auth-changed'));
   window.dispatchEvent(
     new CustomEvent('learning-progress:updated', { detail: { streak } }),

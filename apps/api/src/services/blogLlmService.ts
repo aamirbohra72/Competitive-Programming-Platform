@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { groqChat } from './groqAiService';
 import { cacheDel, cacheGet, cacheSet } from './redisService';
 
-const CACHE_KEY = 'blog-hub:live:v1';
+const CACHE_KEY = 'blog-hub:live:v2';
 const CACHE_TTL_SECONDS = 60 * 60; // 1 hour
 const memoryCache = new Map<string, { expiresAt: number; pack: BlogHub }>();
 
@@ -58,13 +58,13 @@ const postSchema = z.object({
 
 const hubSchema = z.object({
   generatedAt: z.string(),
-  source: z.literal('groq'),
+  source: z.enum(['groq', 'fallback']),
   headline: z.string().default('Live engineering notes'),
   summary: z.string().default('Fresh articles generated for builders.'),
   posts: z.array(z.unknown()).min(1),
 });
 
-export type BlogLivePost = z.infer<typeof postSchema> & { source: 'groq' };
+export type BlogLivePost = z.infer<typeof postSchema> & { source: 'groq' | 'fallback' };
 export type BlogHub = Omit<z.infer<typeof hubSchema>, 'posts'> & {
   posts: BlogLivePost[];
 };
@@ -178,7 +178,7 @@ function buildFallbackHub(): BlogHub {
         'Keep a personal snippet pack for I/O, binary search, DSU, and modular arithmetic. Paste, then adapt — do not retype under time pressure.',
         'If stuck for 12–15 minutes, write a brute force or switch problems. Contest ranking rewards solved count more than sunk-cost perfection.',
       ],
-      source: 'groq',
+      source: 'fallback',
     },
     {
       id: 'ai-system-design-latency-budget',
@@ -195,7 +195,7 @@ function buildFallbackHub(): BlogHub {
         'Cache only after measuring hot keys. Prefer read-through with TTL + soft refresh over “cache everything” that hides consistency bugs.',
         'Document failure modes: cache stampede, thundering herd, and stale reads. Interviewers care that you name the tradeoffs.',
       ],
-      source: 'groq',
+      source: 'fallback',
     },
     {
       id: 'ai-rag-eval-playbook',
@@ -212,7 +212,7 @@ function buildFallbackHub(): BlogHub {
         'Grade answers for groundedness: does each claim cite retrieved context? Fail closed when retrieval is empty.',
         'Only then add tools/agents. Tool loops amplify bad retrieval — fix the index and chunking first.',
       ],
-      source: 'groq',
+      source: 'fallback',
     },
     {
       id: 'ai-solana-hackathon-scope',
@@ -229,7 +229,7 @@ function buildFallbackHub(): BlogHub {
         'Use local validator + a scripted seed for demos. Judges hate waiting on mainnet congestion mid-pitch.',
         'Write the README like a product brief: problem, why Solana, architecture diagram, and how to reproduce the demo in under three minutes.',
       ],
-      source: 'groq',
+      source: 'fallback',
     },
     {
       id: 'ai-interview-story-bank',
@@ -246,7 +246,7 @@ function buildFallbackHub(): BlogHub {
         'Quantify outcomes (latency, revenue, reliability, team velocity). If you cannot measure it, tighten the story until you can.',
         'Practice out loud at 90 seconds. Panels interrupt — your structure should survive a mid-story pivot.',
       ],
-      source: 'groq',
+      source: 'fallback',
     },
     {
       id: 'ai-dsa-pattern-drill',
@@ -263,20 +263,20 @@ function buildFallbackHub(): BlogHub {
         'After each AC, note the failure mode you almost hit (off-by-one, visited set, modulo). That note compounds more than another random Easy.',
         'Weekly: redo one problem from cold start without looking at your old code. Retention is the real rating gain.',
       ],
-      source: 'groq',
+      source: 'fallback',
     },
   ];
 
   return {
     generatedAt: new Date().toISOString(),
-    source: 'groq',
+    source: 'fallback',
     headline: 'Engineering notes for builders',
     summary: 'Curated articles while live generation is unavailable.',
     posts,
   };
 }
 
-function normalizePosts(rawPosts: unknown[]): BlogLivePost[] {
+function normalizePosts(rawPosts: unknown[], source: BlogLivePost['source'] = 'groq'): BlogLivePost[] {
   const seen = new Set<string>();
   const posts: BlogLivePost[] = [];
   for (const rawPost of rawPosts) {
@@ -306,7 +306,7 @@ function normalizePosts(rawPosts: unknown[]): BlogLivePost[] {
       category: p.category as BlogLivePost['category'],
       featured: Boolean(p.featured),
       body,
-      source: 'groq',
+      source,
     });
   }
   return posts;
@@ -353,7 +353,7 @@ Rules:
 - IDs must be unique kebab-case and start with "ai-".
 - Body paragraphs should teach something concrete (patterns, tradeoffs, checklists).
 - Keep JSON compact — avoid long paragraphs so the response is not truncated.
-- date should be recent (within the last 14 days of **2026-08-01**).
+- date should be recent (within the last 14 days of ${new Date().toISOString().slice(0, 10)}).
 - generatedAt must be current ISO time.`;
 
 async function generateHubWithLlm(): Promise<BlogHub> {
@@ -400,11 +400,12 @@ export async function getBlogHub(options?: { refresh?: boolean }): Promise<BlogH
     if (cached) {
       try {
         const raw = JSON.parse(cached) as BlogHub;
-        const posts = normalizePosts(raw.posts || []);
+        const source = raw.source === 'fallback' ? 'fallback' : 'groq';
+        const posts = normalizePosts(raw.posts || [], source);
         if (posts.length < 3) throw new Error('stale cache');
         const pack: BlogHub = {
           generatedAt: raw.generatedAt || new Date().toISOString(),
-          source: 'groq',
+          source,
           headline: raw.headline || 'Live engineering notes',
           summary: raw.summary || 'Fresh articles generated for builders.',
           posts,

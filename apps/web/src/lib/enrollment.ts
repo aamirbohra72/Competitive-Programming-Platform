@@ -3,7 +3,9 @@
  * Source of truth is API `/payments/enrollments`; localStorage unlocks course UI immediately.
  */
 
-const enrolledKey = (productId: string) => `enrolled:course:${productId}`;
+import { userScopedStorageKey } from '@/lib/userScopedStorage';
+
+const enrolledKey = (productId: string) => `${userScopedStorageKey('enrolled:course')}:${productId}`;
 
 /** Course product IDs that map 1:1 to /learn/:id routes. */
 export const COURSE_PRODUCT_IDS = new Set(['1', '2', '3', '5']);

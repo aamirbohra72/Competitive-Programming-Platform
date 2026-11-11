@@ -328,7 +328,9 @@ export const DSA_TOPICS: DsaTopic[] = [
   },
 ];
 
-const STORAGE_KEY = 'codeforces-dsa-completed';
+import { userScopedStorageKey } from '@/lib/userScopedStorage';
+
+const storageKey = () => userScopedStorageKey('codeforces-dsa-completed');
 
 export function getTotalProblems(topics: DsaTopic[]): number {
   return topics.reduce((sum, t) => sum + t.problems.length, 0);
@@ -337,7 +339,7 @@ export function getTotalProblems(topics: DsaTopic[]): number {
 export function loadCompletedIds(): Set<string> {
   if (typeof window === 'undefined') return new Set();
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(storageKey());
     if (!raw) return new Set();
     const arr = JSON.parse(raw) as string[];
     return new Set(Array.isArray(arr) ? arr : []);
@@ -348,7 +350,7 @@ export function loadCompletedIds(): Set<string> {
 
 export function saveCompletedIds(ids: Set<string>): void {
   if (typeof window === 'undefined') return;
-  localStorage.setItem(STORAGE_KEY, JSON.stringify([...ids]));
+  localStorage.setItem(storageKey(), JSON.stringify([...ids]));
 }
 
 export function countCompletedForTopic(topic: DsaTopic, done: Set<string>): number {

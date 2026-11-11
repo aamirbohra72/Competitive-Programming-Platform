@@ -1,7 +1,10 @@
 'use client';
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { FileUp } from 'lucide-react';
 import { api } from '@/lib/api';
+import { getToken } from '@/lib/auth';
+import { userScopedStorageKey } from '@/lib/userScopedStorage';
 import {
   RESUME_TEMPLATES,
   createEmptyResume,
@@ -17,7 +20,7 @@ import styles from './resume.module.css';
 /** A4 aspect ratio used for preview page frames */
 const A4_RATIO = 297 / 210;
 
-const STORAGE_KEY = 'career-resume-builder-v1';
+const storageKey = () => userScopedStorageKey('career-resume-builder-v1');
 
 type Props = {
   seedName?: string;
@@ -40,11 +43,24 @@ function loadStored(seedName?: string, seedRole?: string): Stored {
     return { templateId: null, data: createEmptyResume({ name: seedName, role: seedRole }) };
   }
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(storageKey());
     if (!raw) {
       return { templateId: null, data: createEmptyResume({ name: seedName, role: seedRole }) };
     }
     const parsed = JSON.parse(raw) as Stored;
+    const starterData = parsed.data;
+    const isLegacyStarter =
+      (starterData.fullName === 'Your Name' || starterData.fullName === 'Candidate') &&
+      starterData.email === 'you@email.com' &&
+      starterData.experience?.some((item) => item.company === 'Company Name') &&
+      starterData.projects?.some((item) => item.name === 'Project Name') &&
+      starterData.education?.some((item) => item.school === 'University Name');
+    if (isLegacyStarter) {
+      return {
+        templateId: parsed.templateId ?? null,
+        data: createEmptyResume({ name: seedName, role: seedRole }),
+      };
+    }
     return {
       templateId: parsed.templateId ?? null,
       data: {
@@ -61,7 +77,7 @@ function loadStored(seedName?: string, seedRole?: string): Stored {
 }
 
 function persist(state: Stored) {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  localStorage.setItem(storageKey(), JSON.stringify(state));
 }
 
 export function ResumeBuilder({ seedName, seedRole }: Props) {
@@ -74,19 +90,27 @@ export function ResumeBuilder({ seedName, seedRole }: Props) {
   const [issues, setIssues] = useState<string[]>([]);
   const [improvements, setImprovements] = useState<string[]>([]);
   const [suggesting, setSuggesting] = useState(false);
+  const [importing, setImporting] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const printRef = useRef<HTMLDivElement>(null);
+  const resumeFileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    const stored = loadStored(seedName, seedRole);
-    setTemplateId(stored.templateId);
-    setData(stored.data);
-    setScore(stored.score ?? null);
-    setIssues(stored.issues ?? []);
-    setShowTemplates(!stored.templateId);
-    setPendingTemplate(stored.templateId ?? 'classic');
-    setHydrated(true);
+    const loadAccountResume = () => {
+      const stored = loadStored(seedName, seedRole);
+      setTemplateId(stored.templateId);
+      setData(stored.data);
+      setScore(stored.score ?? null);
+      setIssues(stored.issues ?? []);
+      setShowTemplates(!stored.templateId);
+      setPendingTemplate(stored.templateId ?? 'classic');
+      setHydrated(true);
+    };
+    loadAccountResume();
+    window.addEventListener('auth-changed', loadAccountResume);
+    return () => window.removeEventListener('auth-changed', loadAccountResume);
   }, [seedName, seedRole]);
 
   useEffect(() => {
@@ -118,6 +142,44 @@ export function ResumeBuilder({ seedName, seedRole }: Props) {
       setError(err instanceof Error ? err.message : 'Failed to get suggestions');
     } finally {
       setSuggesting(false);
+    }
+  };
+
+  const importResume = async (file?: File) => {
+    if (!file) return;
+    if (!getToken()) {
+      setError('Sign in to import and save a resume.');
+      if (resumeFileRef.current) resumeFileRef.current.value = '';
+      return;
+    }
+    if (file.type !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf')) {
+      setError('Choose a PDF resume.');
+      if (resumeFileRef.current) resumeFileRef.current.value = '';
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setError('Resume PDF must be 5 MB or smaller.');
+      if (resumeFileRef.current) resumeFileRef.current.value = '';
+      return;
+    }
+
+    setImporting(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const formData = new FormData();
+      formData.append('resume', file);
+      const result = await api.postForm<{ resume: ResumeData }>('/careers/resume/import', formData);
+      setData(result.resume);
+      setScore(null);
+      setIssues([]);
+      setImprovements([]);
+      setNotice('Resume imported. Review every field for accuracy before using or sharing it.');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not import this resume.');
+    } finally {
+      setImporting(false);
+      if (resumeFileRef.current) resumeFileRef.current.value = '';
     }
   };
 
@@ -154,6 +216,17 @@ export function ResumeBuilder({ seedName, seedRole }: Props) {
           </span>
         </div>
         <div className={styles.toolbarRight}>
+          <input
+            ref={resumeFileRef}
+            className={styles.noPrint}
+            type="file"
+            accept="application/pdf,.pdf"
+            hidden
+            onChange={(event) => void importResume(event.currentTarget.files?.[0])}
+          />
+          <button type="button" className={styles.btnGhost} onClick={() => resumeFileRef.current?.click()} disabled={importing}>
+            <FileUp size={15} aria-hidden="true" />{importing ? 'Importing PDF…' : 'Import PDF'}
+          </button>
           <button type="button" className={styles.btnGhost} onClick={() => setShowTemplates(true)}>
             Change Template
           </button>
@@ -171,6 +244,10 @@ export function ResumeBuilder({ seedName, seedRole }: Props) {
         </div>
       </div>
 
+      <p className={`${styles.noPrint} ${styles.feedbackBar}`}>
+        PDF text is sent to the configured AI provider for extraction. Review extracted details; missing information is left blank.
+      </p>
+
       {(issues.length > 0 || completeness.needsWork.length > 0) && (
         <div className={`${styles.alert} ${styles.alertWarn} ${styles.noPrint}`} style={{ marginTop: '0.75rem' }}>
           Your resume needs critical checks.
@@ -182,7 +259,7 @@ export function ResumeBuilder({ seedName, seedRole }: Props) {
 
       {score != null && issues.length === 0 && (
         <div className={`${styles.alert} ${styles.alertOk} ${styles.noPrint}`} style={{ marginTop: '0.75rem' }}>
-          Looking good — ATS score {score}/100. Keep refining bullets with measurable outcomes.
+          Resume estimate {score}/100. Keep refining bullets with measurable outcomes.
         </div>
       )}
 
@@ -191,6 +268,8 @@ export function ResumeBuilder({ seedName, seedRole }: Props) {
           {error}
         </div>
       )}
+
+      {notice && <div className={`${styles.alert} ${styles.alertOk} ${styles.noPrint}`} role="status">{notice}</div>}
 
       <div className={styles.builder} style={{ marginTop: '0.85rem' }}>
         <aside className={`${styles.editor} ${styles.noPrint}`}>

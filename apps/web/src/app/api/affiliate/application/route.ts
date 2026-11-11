@@ -47,8 +47,8 @@ export async function POST(req: NextRequest) {
   }
 
   // Persist to DB / queue when ready; log shape only in dev.
-  return NextResponse.json({
-    ok: true,
-    message: 'Application received. Our team will review your details.',
-  });
+  return NextResponse.json(
+    { ok: false, error: 'Affiliate verification is not configured; your details were not stored.' },
+    { status: 503 },
+  );
 }

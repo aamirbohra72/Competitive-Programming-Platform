@@ -99,7 +99,7 @@ export default function AssignmentAttemptPage() {
               ← Assignments
             </Link>
             <h1 className={styles.title}>{assignment.title}</h1>
-            <span className={`${styles.badge} ${styles.badgeMandatory}`}>Mandatory</span>
+            <span className={`${styles.badge} ${styles.badgeMandatory}`}>Practice</span>
           </div>
           <div className={styles.metaRow}>
             <span>{assignment.estimated_time}</span>
@@ -107,7 +107,7 @@ export default function AssignmentAttemptPage() {
               Progress {answeredCount}/{questions.length}
             </span>
             <span>
-              Score{' '}
+              Practice score{' '}
               <strong className={styles.scoreValue}>
                 {totalScore}/{assignment.total_marks}
               </strong>
@@ -138,6 +138,10 @@ export default function AssignmentAttemptPage() {
             Grading Rubric
           </button>
         </nav>
+
+        <p className={styles.selfReview} role="status">
+          Practice only. Scores are calculated in this browser; written answers use keyword matching and are not recorded as official grades.
+        </p>
 
         {activeTab === 'topics' ? (
           <div className={styles.listWrap}>
@@ -223,7 +227,7 @@ export default function AssignmentAttemptPage() {
                 </p>
                 <div className={styles.scoreBox}>
                   <div>
-                    Your Score:{' '}
+                    Local practice score:{' '}
                     <span className={styles.scoreValue}>{currentResult?.awarded ?? 0}</span>
                   </div>
                   <div>Max Score: {current.marks}</div>

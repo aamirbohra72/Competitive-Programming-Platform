@@ -26,6 +26,18 @@ export async function fetchCourseProgress(
   return data.progress;
 }
 
+export async function submitFdeAssessmentAnswer(input: {
+  moduleId: string;
+  questionId: string;
+  answerIndex: number;
+}) {
+  return api.post<{
+    correct: boolean;
+    correctAnswerIndex: number;
+    progress: CourseLearningProgress | null;
+  }>('/progress/fde-assessment/answer', input);
+}
+
 export async function completeLearningItem(payload: CompleteItemPayload) {
   const result = await api.post<{
     progress: CourseLearningProgress;

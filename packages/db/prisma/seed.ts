@@ -322,66 +322,74 @@ async function seedDemoContests() {
 }
 
 async function main() {
-  const admin = await prisma.user.upsert({
-    where: { email: 'admin@codeforces.com' },
-    update: {},
-    create: {
-      email: 'admin@codeforces.com',
-      username: 'admin',
-      role: UserRole.ADMIN,
-    },
-  });
+  const seedDemoData = process.env.NODE_ENV !== 'production' && process.env.SEED_DEMO_DATA !== 'false';
+  let admin: { email: string } | null = null;
+  let user: { email: string } | null = null;
 
-  const user = await prisma.user.upsert({
-    where: { email: 'user@codeforces.com' },
-    update: {},
-    create: {
-      email: 'user@codeforces.com',
-      username: 'user',
-      role: UserRole.USER,
-    },
-  });
+  if (seedDemoData) {
+    admin = await prisma.user.upsert({
+      where: { email: 'admin@codeforces.com' },
+      update: {},
+      create: {
+        email: 'admin@codeforces.com',
+        username: 'admin',
+        role: UserRole.ADMIN,
+      },
+      select: { email: true },
+    });
+    user = await prisma.user.upsert({
+      where: { email: 'user@codeforces.com' },
+      update: {},
+      create: {
+        email: 'user@codeforces.com',
+        username: 'user',
+        role: UserRole.USER,
+      },
+      select: { email: true },
+    });
+  }
 
   const practiceContest = await upsertPracticeContest();
   await seedCatalog(practiceContest.id);
-  await seedDemoContests();
+  if (seedDemoData) {
+    await seedDemoContests();
 
-  // Remove old fixture contests from earlier seeds (null slug + known names).
-  const junk = await prisma.contest.findMany({
-    where: {
-      OR: [
-        { slug: null, name: { in: ['Upcoming Contest 2024', 'Live Contest 2024', 'Ended Contest 2024'] } },
-        { slug: null, name: { contains: 'Interview Practice' } },
-      ],
-    },
-    select: { id: true, name: true },
-  });
-  if (junk.length > 0) {
-    const ids = junk.map((c) => c.id);
-    await prisma.contest.deleteMany({ where: { id: { in: ids } } });
-    console.log(
-      `Removed ${ids.length} legacy fixture contests:`,
-      junk.map((j) => j.name),
-    );
-  }
+    // Fixture cleanup is only safe when running the development seed.
+    const junk = await prisma.contest.findMany({
+      where: {
+        OR: [
+          { slug: null, name: { in: ['Upcoming Contest 2024', 'Live Contest 2024', 'Ended Contest 2024'] } },
+          { slug: null, name: { contains: 'Interview Practice' } },
+        ],
+      },
+      select: { id: true, name: true },
+    });
+    if (junk.length > 0) {
+      const ids = junk.map((c) => c.id);
+      await prisma.contest.deleteMany({ where: { id: { in: ids } } });
+      console.log(
+        `Removed ${junk.length} legacy fixture contests:`,
+        junk.map((j) => j.name),
+      );
+    }
 
-  // Remove legacy uncatalogued challenges only on the PRACTICE contest
-  // so demo contest problems (and future contest-only items) are kept.
-  const legacy = await prisma.challenge.findMany({
-    where: { slug: null, contestId: practiceContest.id },
-    select: { id: true },
-  });
-  if (legacy.length > 0) {
-    const ids = legacy.map((c) => c.id);
-    await prisma.challengeTestCase.deleteMany({ where: { challengeId: { in: ids } } });
-    await prisma.submission.deleteMany({ where: { challengeId: { in: ids } } });
-    await prisma.challenge.deleteMany({ where: { id: { in: ids } } });
-    console.log(`Removed ${ids.length} legacy practice challenges without slug`);
+    const legacy = await prisma.challenge.findMany({
+      where: { slug: null, contestId: practiceContest.id },
+      select: { id: true },
+    });
+    if (legacy.length > 0) {
+      const ids = legacy.map((c) => c.id);
+      await prisma.challengeTestCase.deleteMany({ where: { challengeId: { in: ids } } });
+      await prisma.submission.deleteMany({ where: { challengeId: { in: ids } } });
+      await prisma.challenge.deleteMany({ where: { id: { in: ids } } });
+      console.log(`Removed ${legacy.length} legacy practice challenges without slug`);
+    }
   }
 
   console.log('Seed data ready:', {
-    admin: admin.email,
-    user: user.email,
+    demoDataSeeded: seedDemoData,
+    admin: admin?.email ?? 'not seeded',
+    user: user?.email ?? 'not seeded',
     practiceContest: practiceContest.name,
   });
 }

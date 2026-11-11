@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { createHash } from 'node:crypto';
 import { cacheDel, cacheGet, cacheSet } from './redisService';
 
 const jobSchema = z.object({
@@ -21,13 +22,34 @@ const jobSchema = z.object({
 });
 
 const profileSchema = z.object({
-  name: z.string(),
-  role: z.string(),
-  experience: z.string(),
-  intent: z.string(),
+  name: z.string().trim().min(1).max(120),
+  role: z.string().trim().min(1).max(160),
+  experience: z.string().trim().min(1).max(80),
+  intent: z.string().trim().min(1).max(80),
   remoteOk: z.boolean(),
-  preferredLocations: z.array(z.string()).min(1),
+  preferredLocations: z.array(z.string().trim().min(1).max(100)).min(1).max(12),
 });
+
+export type CareerProfile = z.infer<typeof profileSchema>;
+
+const defaultProfile: CareerProfile = {
+  name: 'Candidate',
+  role: 'Software Engineer',
+  experience: 'Not specified',
+  intent: 'Open to opportunities',
+  remoteOk: true,
+  preferredLocations: ['Remote'],
+};
+
+export function normalizeCareerProfile(input?: Partial<CareerProfile>): CareerProfile {
+  return profileSchema.parse({
+    ...defaultProfile,
+    ...input,
+    preferredLocations: input?.preferredLocations?.length
+      ? input.preferredLocations
+      : defaultProfile.preferredLocations,
+  });
+}
 
 const hubSchema = z.object({
   source: z.literal('live').default('live'),
@@ -39,18 +61,14 @@ const hubSchema = z.object({
 export type CareersHubPack = z.infer<typeof hubSchema>;
 
 const memoryCache = new Map<string, { expiresAt: number; pack: CareersHubPack }>();
-const CACHE_KEY = 'careers-hub:live:v1';
+const CACHE_KEY_PREFIX = 'careers-hub:live:v2';
 const MEMORY_TTL_MS = 30 * 60 * 1000;
 const REDIS_TTL_SEC = 60 * 60;
 
-const DEFAULT_PROFILE: CareersHubPack['profile'] = {
-  name: 'Aamir Bohra',
-  role: 'Frontend Engineer',
-  experience: '3 yrs 2 months',
-  intent: 'Looking for a job',
-  remoteOk: true,
-  preferredLocations: ['Remote', 'Bangalore', 'Pune', 'Hyderabad', 'Mumbai'],
-};
+function cacheKeyForProfile(profile: CareerProfile): string {
+  const digest = createHash('sha256').update(JSON.stringify(profile)).digest('hex');
+  return `${CACHE_KEY_PREFIX}:${digest}`;
+}
 
 const TECH_KEYWORDS = [
   'software',
@@ -171,25 +189,44 @@ function isTechRole(title: string, tags: string[] = [], categories: string[] = [
   return TECH_KEYWORDS.some((k) => hay.includes(k));
 }
 
+function experienceRange(value: string): [number, number] | null {
+  const normalized = value.toLowerCase();
+  if (!normalized.trim() || normalized.includes('not specified')) return null;
+  if (/intern|entry|junior/.test(normalized)) return [0, 2];
+  if (/mid/.test(normalized)) return [2, 5];
+  if (/lead|manager|principal/.test(normalized)) return [5, 50];
+  if (/senior|staff/.test(normalized)) return [4, 10];
+
+  const range = /(\d+(?:\.\d+)?)\s*(?:-|to)\s*(\d+(?:\.\d+)?)/.exec(normalized);
+  if (range) return [Number(range[1]), Number(range[2])];
+  const years = /(\d+(?:\.\d+)?)/.exec(normalized);
+  if (!years) return null;
+  const min = Number(years[1]);
+  return normalized.includes('+') ? [min, 50] : [min, min];
+}
+
+function experienceMatches(jobSeniority: string | undefined, requestedExperience: string): boolean {
+  if (!jobSeniority?.trim()) return true;
+  const jobRange = experienceRange(jobSeniority);
+  const requestedRange = experienceRange(requestedExperience);
+  if (!jobRange || !requestedRange) return true;
+  return jobRange[0] <= requestedRange[1] && requestedRange[0] <= jobRange[1];
+}
+
 function isPreferred(job: RawJob, profile: CareersHubPack['profile']): boolean {
   const loc = job.location.toLowerCase();
-  const title = job.title.toLowerCase();
+  const roleText = `${job.title} ${(job.tags ?? []).join(' ')}`.toLowerCase();
   const preferredLocHit = profile.preferredLocations.some((p) => {
     const pl = p.toLowerCase();
     if (pl === 'remote') return loc.includes('remote') || loc.includes('worldwide') || loc.includes('anywhere');
     return loc.includes(pl);
   });
-  const roleHit =
-    title.includes('frontend') ||
-    title.includes('front-end') ||
-    title.includes('react') ||
-    title.includes('fullstack') ||
-    title.includes('full-stack') ||
-    title.includes('full stack') ||
-    title.includes('typescript') ||
-    title.includes('javascript');
-  if (profile.remoteOk && (loc.includes('remote') || loc.includes('worldwide'))) return true;
-  return preferredLocHit || roleHit;
+  const roleTerms = profile.role.toLowerCase().split(/[^a-z0-9+#.]+/).filter((term) => term.length > 2);
+  const roleHit = roleTerms.some((term) => roleText.includes(term));
+  const remoteHit = profile.remoteOk && (loc.includes('remote') || loc.includes('worldwide') || loc.includes('anywhere'));
+  const locationHit = preferredLocHit || remoteHit;
+  const activelyLooking = !/not looking|not searching|not open/i.test(profile.intent);
+  return activelyLooking && roleHit && locationHit && experienceMatches(job.seniority, profile.experience);
 }
 
 function toCareerJob(raw: RawJob, profile: CareersHubPack['profile']) {
@@ -371,8 +408,7 @@ function dedupeAndRank(jobs: RawJob[], profile: CareersHubPack['profile']): RawJ
   return unique.slice(0, 16);
 }
 
-async function fetchLiveJobs(): Promise<CareersHubPack> {
-  const profile = DEFAULT_PROFILE;
+async function fetchLiveJobs(profile: CareerProfile): Promise<CareersHubPack> {
   const settled = await Promise.allSettled([fetchHimalayas(), fetchRemotive()]);
 
   const raw: RawJob[] = [];
@@ -394,16 +430,6 @@ async function fetchLiveJobs(): Promise<CareersHubPack> {
   const ranked = dedupeAndRank(raw, profile);
   const jobs = ranked.map((j) => toCareerJob(j, profile));
 
-  // Ensure Preferred Jobs tab has a usable shortlist
-  let preferredCount = jobs.filter((j) => j.preferred).length;
-  for (const job of jobs) {
-    if (preferredCount >= 3) break;
-    if (!job.preferred) {
-      job.preferred = true;
-      preferredCount += 1;
-    }
-  }
-
   return hubSchema.parse({
     source: 'live',
     generatedAt: new Date().toISOString(),
@@ -412,26 +438,29 @@ async function fetchLiveJobs(): Promise<CareersHubPack> {
   });
 }
 
-export async function getCareersHub(opts: { refresh?: boolean } = {}): Promise<CareersHubPack> {
+export async function getCareersHub(opts: { refresh?: boolean; profile?: Partial<CareerProfile> } = {}): Promise<CareersHubPack> {
   const now = Date.now();
+  const profile = normalizeCareerProfile(opts.profile);
+  const cacheKey = cacheKeyForProfile(profile);
   if (!opts.refresh) {
-    const mem = memoryCache.get(CACHE_KEY);
+    const mem = memoryCache.get(cacheKey);
     if (mem && mem.expiresAt > now) return mem.pack;
-    const cached = await cacheGet(CACHE_KEY);
+    const cached = await cacheGet(cacheKey);
     if (cached) {
       const pack = hubSchema.parse(JSON.parse(cached));
-      memoryCache.set(CACHE_KEY, { pack, expiresAt: now + MEMORY_TTL_MS });
+      memoryCache.set(cacheKey, { pack, expiresAt: now + MEMORY_TTL_MS });
       return pack;
     }
   }
 
-  const pack = await fetchLiveJobs();
-  memoryCache.set(CACHE_KEY, { pack, expiresAt: now + MEMORY_TTL_MS });
-  await cacheSet(CACHE_KEY, JSON.stringify(pack), REDIS_TTL_SEC);
+  const pack = await fetchLiveJobs(profile);
+  memoryCache.set(cacheKey, { pack, expiresAt: now + MEMORY_TTL_MS });
+  await cacheSet(cacheKey, JSON.stringify(pack), REDIS_TTL_SEC);
   return pack;
 }
 
-export async function invalidateCareersHub(): Promise<void> {
-  memoryCache.delete(CACHE_KEY);
-  await cacheDel(CACHE_KEY);
+export async function invalidateCareersHub(profile?: Partial<CareerProfile>): Promise<void> {
+  const cacheKey = cacheKeyForProfile(normalizeCareerProfile(profile));
+  memoryCache.delete(cacheKey);
+  await cacheDel(cacheKey);
 }
