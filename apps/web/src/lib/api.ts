@@ -55,6 +55,11 @@ async function request<T>(endpoint: string, options: RequestOptions = {}): Promi
 
   const { timeoutMs, _retriedAuth, ...fetchInit } = options;
   const controller = typeof timeoutMs === 'number' ? new AbortController() : null;
+  const abortFromCaller = () => controller?.abort();
+  if (controller && fetchInit.signal) {
+    if (fetchInit.signal.aborted) controller.abort();
+    else fetchInit.signal.addEventListener('abort', abortFromCaller, { once: true });
+  }
   const timer =
     controller && timeoutMs
       ? window.setTimeout(() => controller.abort(), timeoutMs)
@@ -79,6 +84,7 @@ async function request<T>(endpoint: string, options: RequestOptions = {}): Promi
     throw err;
   } finally {
     if (timer) window.clearTimeout(timer);
+    fetchInit.signal?.removeEventListener('abort', abortFromCaller);
   }
 
   if (!response.ok) {
@@ -123,12 +129,60 @@ async function request<T>(endpoint: string, options: RequestOptions = {}): Promi
 export const api = {
   get: <T>(endpoint: string, options?: { timeoutMs?: number }) =>
     request<T>(endpoint, { method: 'GET', timeoutMs: options?.timeoutMs }),
-  post: <T>(endpoint: string, data?: unknown, options?: { timeoutMs?: number }) =>
+  post: <T>(endpoint: string, data?: unknown, options?: { timeoutMs?: number; signal?: AbortSignal }) =>
     request<T>(endpoint, {
       method: 'POST',
       body: JSON.stringify(data),
       timeoutMs: options?.timeoutMs,
+      signal: options?.signal,
     }),
+  /** POST that reports server-sent `token` events and resolves with the final `done` payload. */
+  postStream: async <T>(endpoint: string, data: unknown, onToken: (text: string) => void): Promise<T> => {
+    const token = typeof window !== 'undefined' ? getToken() : null;
+    let response: Response;
+    try {
+      response = await fetch(`${API_URL}${endpoint}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'text/event-stream',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify(data),
+      });
+    } catch {
+      throw new Error(networkHint(endpoint));
+    }
+    // An expired token is rejected before any work; the normal request path refreshes it.
+    if (response.status === 401) return request<T>(endpoint, { method: 'POST', body: JSON.stringify(data) });
+    if (!response.ok) {
+      const body = (await response.json().catch(() => null)) as ApiError | null;
+      throw new Error(body?.error || `${response.status} ${response.statusText}`);
+    }
+    if (!response.body || !response.headers.get('content-type')?.includes('text/event-stream')) {
+      return response.json();
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const events = buffer.split('\n\n');
+      buffer = events.pop() ?? '';
+      for (const block of events) {
+        const [, name, payload] = /^event: (\w+)\ndata: (.*)$/.exec(block) ?? [];
+        if (!name) continue;
+        const parsed = JSON.parse(payload);
+        if (name === 'token') onToken(parsed.text);
+        else if (name === 'done') return parsed as T;
+        else throw new Error(parsed.error);
+      }
+    }
+    throw new Error('The answer was interrupted. Please try again.');
+  },
   postForm: async <T>(endpoint: string, formData: FormData): Promise<T> => {
     const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
     const headers: Record<string, string> = {};

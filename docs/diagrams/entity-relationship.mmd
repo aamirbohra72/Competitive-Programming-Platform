@@ -1,0 +1,78 @@
+%% Regenerate from the repository root after editing:
+%% npx -y @mermaid-js/mermaid-cli -i docs/diagrams/entity-relationship.mmd -o docs/diagrams/entity-relationship.svg -b "#f0f9ff"
+%%{init: {"theme": "base"}}%%
+erDiagram
+    direction LR
+
+    User ||--o{ Submission : makes
+    User ||--o{ AcceptedSolution : keeps
+    User ||--o{ ContestRegistration : registers
+    User ||--o{ LeaderboardEntry : ranks
+    Contest ||--o{ ContestRegistration : has
+    Contest ||--o{ LeaderboardEntry : has
+    Contest ||--o{ Challenge : contains
+    Challenge ||--o{ ChallengeTestCase : "tested by"
+    Challenge ||--o{ Submission : receives
+    Challenge ||--o{ AcceptedSolution : "solved as"
+    Submission ||--o| AcceptedSolution : becomes
+
+    User ||--o{ Course : creates
+    Course ||--o{ Unit : contains
+    Unit ||--o{ Topic : contains
+    Topic ||--o{ MCQ : asks
+    Topic ||--o{ Progress : tracks
+    User ||--o{ Progress : has
+    User ||--o{ CourseLearningProgress : has
+    CourseLearningProgress ||--o{ CourseLearningItem : lists
+    User ||--o| LearningStreak : has
+
+    User ||--o{ InterviewSession : attends
+    InterviewSession ||--o{ InterviewTurn : records
+    InterviewSession ||--o| InterviewMobileMonitor : "watched by"
+
+    User ||--o{ PaymentOrder : places
+    User ||--o{ Enrollment : holds
+
+    User ||--o{ TaHelpRequest : raises
+    User |o--o{ TaHelpRequest : claims
+    User ||--o{ TaHelpReply : writes
+    TaHelpRequest ||--o{ TaHelpReply : has
+    User ||--o{ CompanionSession : chats
+    CompanionSession ||--o{ CompanionMessage : stores
+
+    User {
+        string id PK
+        string email UK
+        enum role
+    }
+    Challenge {
+        string id PK
+        string contestId FK
+        string difficulty
+    }
+    Submission {
+        string id PK
+        string userId FK
+        string challengeId FK
+        enum status
+    }
+    TaHelpRequest {
+        string id PK
+        string userId FK
+        string assignedToId FK
+        enum status
+    }
+
+    classDef core fill:#bfdbfe,stroke:#1d4ed8,color:#111827
+    classDef coding fill:#bbf7d0,stroke:#15803d,color:#111827
+    classDef learning fill:#ddd6fe,stroke:#6d28d9,color:#111827
+    classDef interview fill:#fbcfe8,stroke:#be185d,color:#111827
+    classDef payment fill:#fed7aa,stroke:#c2410c,color:#111827
+    classDef support fill:#fef08a,stroke:#a16207,color:#111827
+
+    class User core
+    class Contest,ContestRegistration,LeaderboardEntry,Challenge,ChallengeTestCase,Submission,AcceptedSolution coding
+    class Course,Unit,Topic,MCQ,Progress,CourseLearningProgress,CourseLearningItem,LearningStreak learning
+    class InterviewSession,InterviewTurn,InterviewMobileMonitor interview
+    class PaymentOrder,Enrollment payment
+    class TaHelpRequest,TaHelpReply,CompanionSession,CompanionMessage support

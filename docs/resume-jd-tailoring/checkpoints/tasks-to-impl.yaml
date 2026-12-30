@@ -1,0 +1,51 @@
+metadata:
+  generated: "2026-11-16"
+  source_plan: "../plan.md"
+summary:
+  total_tasks: 10
+  implemented_tasks: 10
+  blocked_tasks: 0
+tasks:
+  - task_id: T001
+    status: implemented
+    evidence: [apps/web/src/types/resume.ts, apps/api/src/services/resumeTailoringService.ts]
+  - task_id: T002
+    status: implemented
+    evidence: [apps/web/src/components/resume/resumeTailoringState.ts]
+  - task_id: T003
+    status: implemented
+    evidence: [apps/api/src/services/resumeTailoringService.ts]
+  - task_id: T004
+    status: implemented
+    evidence: [apps/api/src/routes/careers.ts, apps/api/src/controllers/careersController.ts]
+  - task_id: T005
+    status: implemented
+    evidence: [apps/web/src/components/resume/ResumeTailoringPanel.tsx]
+  - task_id: T006
+    status: implemented
+    evidence: [apps/web/src/components/resume/resume.module.css]
+  - task_id: T007
+    status: implemented
+    evidence: [apps/web/src/components/resume/ResumeBuilder.tsx]
+  - task_id: T008
+    status: implemented
+    evidence: [apps/web/src/components/resume/ResumeBuilder.tsx, apps/web/src/lib/api.ts]
+  - task_id: T009
+    status: implemented
+    evidence: [README.md]
+  - task_id: T010
+    status: implemented
+    evidence: [apps/api/scripts/test-resume-tailoring.ts, apps/api/scripts/test-resume-tailoring-state.ts]
+validation:
+  api_build: passed
+  web_build: passed
+  focused_test_scripts_passed: 2
+  focused_test_scripts_failed: 0
+  authenticated_route_probe: passed_with_mocked_provider
+  browser_flows: passed_with_mocked_api_responses
+  live_provider: not_run
+  pdf: blob_and_save_dispatch_verified
+  warnings:
+    - "Existing web-build hook/Browserslist warnings remain outside this feature."
+    - "Semantic factual accuracy is not automatically verified."
+    - "Integrated browser did not expose a download-completion event."

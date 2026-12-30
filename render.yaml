@@ -5,13 +5,21 @@ services:
     plan: free
     region: oregon
     buildCommand: npm ci && npx prisma generate --schema packages/db/prisma/schema.prisma && npm run build -w @codeforces/api
-    startCommand: npx prisma migrate deploy --schema packages/db/prisma/schema.prisma && npm run start -w @codeforces/api
+    # A failed knowledge ingest must not stop the API; the chatbot falls back to a TA handoff.
+    startCommand: npx prisma migrate deploy --schema packages/db/prisma/schema.prisma && (npm run companion:ingest -w @codeforces/api || echo "Companion knowledge ingest failed") && npm run start -w @codeforces/api
     healthCheckPath: /api/health
     envVars:
       - key: DATABASE_URL
         fromDatabase:
           name: codeforces-db
           property: connectionString
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: codeforces-redis
+          property: connectionString
+      - key: GROQ_API_KEY
+        sync: false
       - key: JWT_SECRET
         generateValue: true
       - key: CORS_ORIGIN
@@ -61,6 +69,14 @@ services:
         sync: false
       - key: CLERK_SECRET_KEY
         sync: false
+
+  # Rate limits, answer cache and submission queue state.
+  - type: keyvalue
+    name: codeforces-redis
+    plan: free
+    region: oregon
+    maxmemoryPolicy: allkeys-lru
+    ipAllowList: []
 
 databases:
   - name: codeforces-db

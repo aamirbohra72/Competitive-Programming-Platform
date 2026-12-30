@@ -59,6 +59,30 @@ export interface ResumeSuggestions {
   resume: ResumeData;
 }
 
+export type TailoringEvidence =
+  | { section: 'summary' }
+  | { section: 'skills' | 'tools'; index: number }
+  | { section: 'experience' | 'projects'; entryId: string; bulletIndex: number };
+
+type TailoringChangeDetails = {
+  id: string;
+  reason: string;
+  evidence: TailoringEvidence[];
+};
+
+export type TailoringChange = TailoringChangeDetails & (
+  | { kind: 'summary'; before: string; after: string }
+  | { kind: 'skills' | 'tools'; before: string[]; after: string[] }
+  | { kind: 'experience' | 'projects'; entryId: string; bulletIndex: number; before: string; after: string }
+);
+
+export interface ResumeTailoringResult {
+  changes: TailoringChange[];
+  matchedRequirements: { requirement: string; evidence: TailoringEvidence[] }[];
+  missingRequirements: string[];
+  warnings: string[];
+}
+
 export interface ResumeBuilderState {
   templateId: ResumeTemplateId | null;
   data: ResumeData;

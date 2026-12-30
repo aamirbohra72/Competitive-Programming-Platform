@@ -13,6 +13,7 @@ import {
   fetchCourseProgress,
 } from '@/lib/learningProgress';
 import { CATALOG_TOTALS } from '@/types/learning-progress';
+import { COURSE_DETAILS } from '@/data/courses';
 import { markCourseCompleted } from '@/lib/certificates';
 import { getAssignmentsForCourse } from '@/data/assignments';
 import { getTutorialsForCourse } from '@/data/tutorials/catalog-index';
@@ -32,78 +33,12 @@ const courseData: Record<
     modules: { id: string; title: string; duration: string; completed: boolean }[];
   }
 > = {
-  '1': {
-    title: 'Salaam DSA',
-    description:
-      'Master Data Structures and Algorithms with pattern-based modules: arrays, lists, stacks, trees, graphs, and DP — each with revision notes, flashcards, and practice quizzes.',
-    rating: 4.9,
-    reviews: 1000,
-    language: 'English',
-    isPremium: true,
-    category: 'DSA',
-    outcome: 'Solve interview DSA problems with clear patterns and complexity reasoning.',
-    modules: [],
-  },
-  '2': {
-    title: 'Salaam Node.js',
-    description:
-      'Build production Node APIs: event loop, Express, Prisma, auth/security, caching, and observability — with guided notes and quizzes every module.',
-    rating: 4.8,
-    reviews: 2000,
-    language: 'English',
-    isPremium: true,
-    category: 'Backend',
-    outcome: 'Ship secure, scalable Express services with solid data and ops habits.',
-    modules: [],
-  },
-  '3': {
-    title: 'Salaam React',
-    description:
-      'Learn modern React end-to-end: hooks, effects, routing, performance, Next.js mental models, and UI quality — packed with flashcards and practice.',
-    rating: 4.9,
-    reviews: 1500,
-    language: 'English',
-    isPremium: true,
-    category: 'Frontend',
-    outcome: 'Build interactive React apps with clean state, data fetching, and polish.',
-    modules: [],
-  },
-  '4': {
-    title: 'JavaScript Fundamentals',
-    description:
-      'Free starter track: language foundations, async JS, modern syntax, and browser patterns — perfect before React or Node.',
-    rating: 4.7,
-    reviews: 800,
-    language: 'English',
-    isPremium: false,
-    category: 'Frontend',
-    outcome: 'Write confident modern JavaScript with async and module basics.',
-    modules: [],
-  },
-  '5': {
-    title: 'System Design',
-    description:
-      'Design scalable systems for interviews: requirements, capacity, storage, caching, queues, and reliability — with HLD practice questions.',
-    rating: 4.8,
-    reviews: 1200,
-    language: 'English',
-    isPremium: true,
-    category: 'System Design',
-    outcome: 'Lead HLD discussions with estimations, diagrams, and tradeoffs.',
-    modules: [],
-  },
-  '6': {
-    title: 'Python for Beginners',
-    description:
-      'Free Python on-ramp: core data types, functions, modern ergonomics, and applied topics like asyncio and simple APIs.',
-    rating: 4.6,
-    reviews: 650,
-    language: 'English',
-    isPremium: false,
-    category: 'Programming',
-    outcome: 'Write clean Python scripts and understand common libraries.',
-    modules: [],
-  },
+  '1': { ...COURSE_DETAILS['1'], rating: 4.9, reviews: 1000, language: 'English', modules: [] },
+  '2': { ...COURSE_DETAILS['2'], rating: 4.8, reviews: 2000, language: 'English', modules: [] },
+  '3': { ...COURSE_DETAILS['3'], rating: 4.9, reviews: 1500, language: 'English', modules: [] },
+  '4': { ...COURSE_DETAILS['4'], rating: 4.7, reviews: 800, language: 'English', modules: [] },
+  '5': { ...COURSE_DETAILS['5'], rating: 4.8, reviews: 1200, language: 'English', modules: [] },
+  '6': { ...COURSE_DETAILS['6'], rating: 4.6, reviews: 650, language: 'English', modules: [] },
 };
 
 type Tab = 'tutorials' | 'assignments';

@@ -24,20 +24,30 @@ type ChatMessage = {
   content: string;
   createdAt: string;
   actions?: CompanionAction[];
+  sources?: CompanionSource[];
 };
+
+type CompanionSource = { title: string; url: string };
 
 type CompanionReply = {
   reply: string;
   intent?: string;
   escalateToTa?: boolean;
   actions?: CompanionAction[];
+  sources?: CompanionSource[];
+  sessionId?: string;
+};
+
+type CompanionHistory = {
+  sessionId: string | null;
+  messages: Array<Pick<ChatMessage, 'id' | 'role' | 'content' | 'createdAt'>>;
 };
 
 const QUICK_PROMPTS = [
-  { label: 'Jobs & careers', text: 'I have questions about jobs and interview prep on this platform.' },
-  { label: 'Courses', text: 'Help me find and manage my courses.' },
-  { label: 'Pause course', text: 'How do I pause my course?' },
-  { label: 'Restart course', text: 'How do I restart or resume a paused course?' },
+  { label: 'Career guidance', text: 'How should I prepare for a software engineering career?' },
+  { label: 'Courses', text: 'Which courses are available?' },
+  { label: 'Placements', text: 'How can I prepare for placements?' },
+  { label: 'Billing help', text: 'I need help with billing.' },
   { label: 'Talk to TA', text: 'I want to connect with a teaching assistant for a video call.' },
 ] as const;
 
@@ -73,7 +83,7 @@ function buildWelcome(): ChatMessage {
     id: `welcome-${Date.now()}`,
     role: 'assistant',
     content:
-      'Hi! I am Support Companion. Ask me about jobs, courses, pausing or restarting a course, billing, or anything on the platform. Tap Request a Call and I will open a live TA video-call request for you.',
+      'Hi! Ask me about course information, career guidance, or placements. A human TA handles billing, refunds, technical issues, and other support. Please do not share passwords or payment details in chat. Signed-in chats are saved for 30 days; you can delete them any time.',
     createdAt: new Date().toISOString(),
     actions: [
       { type: 'ta_call', label: 'Request a Call', href: '/ta-help' },
@@ -92,6 +102,7 @@ export function SupportCompanion({ className }: SupportCompanionProps) {
   const [open, setOpen] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [input, setInput] = useState('');
+  const [image, setImage] = useState<File | null>(null);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
   const [messages, setMessages] = useState<ChatMessage[]>(() => [buildWelcome()]);
@@ -100,6 +111,27 @@ export function SupportCompanion({ className }: SupportCompanionProps) {
   const [waitingCalls, setWaitingCalls] = useState(0);
   const bottomRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const sessionIdRef = useRef<string>();
+  const historyLoadedRef = useRef(false);
+  const chatVersionRef = useRef(0);
+
+  useEffect(() => {
+    if (!open || historyLoadedRef.current || !getToken()) return;
+    historyLoadedRef.current = true;
+    void api.get<CompanionHistory>('/companion/history')
+      .then((history) => {
+        if (!history.sessionId || !history.messages.length) return;
+        // Do not overwrite a conversation started while history was loading.
+        setMessages((prev) => {
+          if (prev.length > 1) return prev;
+          sessionIdRef.current = history.sessionId ?? undefined;
+          return [...prev, ...history.messages];
+        });
+      })
+      .catch(() => {
+        historyLoadedRef.current = false;
+      });
+  }, [open]);
 
   const refreshQueueStats = useCallback(() => {
     if (!getToken()) {
@@ -197,10 +229,23 @@ export function SupportCompanion({ className }: SupportCompanionProps) {
   );
 
   const resetChat = useCallback(() => {
+    chatVersionRef.current += 1;
+    sessionIdRef.current = undefined;
     setMessages([buildWelcome()]);
     setError('');
     setInput('');
+    setImage(null);
   }, []);
+
+  const deleteHistory = useCallback(async () => {
+    if (!window.confirm('Delete all of your saved Support Companion chats?')) return;
+    try {
+      await api.delete('/companion/memory');
+      resetChat();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not delete chat history');
+    }
+  }, [resetChat]);
 
   const send = useCallback(
     async (raw: string) => {
@@ -220,7 +265,7 @@ export function SupportCompanion({ className }: SupportCompanionProps) {
       setError('');
 
       // Local intent shortcuts — open call flow immediately for clear ask
-      if (/\b(request (a )?call|video call|call (a )?ta|talk to (a )?ta|human agent)\b/i.test(text)) {
+      if (!image && /\b(request (a )?call|video call|call (a )?ta|talk to (a )?ta|human agent)\b/i.test(text)) {
         setSending(false);
         setMessages((prev) => [
           ...prev,
@@ -240,45 +285,100 @@ export function SupportCompanion({ className }: SupportCompanionProps) {
         return;
       }
 
-      try {
-        const history = [...messages, userMsg]
-          .filter((m) => !m.id.startsWith('welcome'))
-          .slice(-12)
-          .map((m) => ({ role: m.role, content: m.content }));
+      if (!getToken()) {
+        setSending(false);
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `a-signin-${Date.now()}`,
+            role: 'assistant',
+            content: 'Please sign in to use AI chat or submit a TA request.',
+            createdAt: new Date().toISOString(),
+            actions: [{ type: 'link', label: 'Sign in', href: '/sign-in' }],
+          },
+        ]);
+        return;
+      }
 
-        const data = await api.post<CompanionReply>('/companion/chat', {
-          message: text,
-          history: history.slice(0, -1),
-        });
+      const replyId = `a-${Date.now()}`;
+      // Adds the reply bubble on the first token, then updates it in place.
+      const chatVersion = chatVersionRef.current;
+      const showReply = (reply: Omit<ChatMessage, 'id' | 'role' | 'createdAt'>) => {
+        if (chatVersion !== chatVersionRef.current) return;
+        setMessages((prev) =>
+          prev.some((m) => m.id === replyId)
+            ? prev.map((m) => (m.id === replyId ? { ...m, ...reply } : m))
+            : [...prev, { id: replyId, role: 'assistant', createdAt: new Date().toISOString(), ...reply }],
+        );
+      };
+
+      // Proxies and fast models can deliver a whole answer in a few ms, so the reveal is paced here.
+      let target = '';
+      let shown = 0;
+      let failed = false;
+      let reveal: Promise<void> | null = null;
+      const typeOut = () => {
+        reveal ??= (async () => {
+          const instant = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+          while (!failed && shown < target.length) {
+            shown =
+              instant || document.hidden
+                ? target.length
+                : shown + Math.max(4, Math.ceil(target.length / 100));
+            showReply({ content: target.slice(0, shown) });
+            await new Promise((resolve) => setTimeout(resolve, 25));
+          }
+          reveal = null;
+        })();
+        return reveal;
+      };
+
+      try {
+        let data: CompanionReply;
+        if (image) {
+          const form = new FormData();
+          form.append('message', text);
+          if (sessionIdRef.current) form.append('sessionId', sessionIdRef.current);
+          form.append('image', image);
+          data = await api.postForm<CompanionReply>('/companion/image', form);
+          setImage(null);
+        } else {
+          data = await api.postStream<CompanionReply>(
+            '/companion/chat',
+            { message: text, sessionId: sessionIdRef.current },
+            (token) => {
+              target += token;
+              void typeOut();
+            },
+          );
+        }
+        if (data.sessionId) sessionIdRef.current = data.sessionId;
 
         const actions = [...(data.actions || [])];
         if (data.escalateToTa && !actions.some((a) => a.type === 'ta_call' || a.type === 'ta_help')) {
           actions.unshift({ type: 'ta_call', label: 'Request a Call', href: '/ta-help' });
         }
 
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: `a-${Date.now()}`,
-            role: 'assistant',
-            content: data.reply,
-            createdAt: new Date().toISOString(),
-            actions,
-          },
-        ]);
+        // The final payload replaces streamed text, e.g. when a fallback answer took over.
+        if (!data.reply.startsWith(target.slice(0, shown))) shown = 0;
+        target = data.reply;
+        await typeOut();
+        showReply({ content: data.reply, actions, sources: data.sources });
 
         if (data.escalateToTa || data.intent === 'ta_help') {
           // Soft prompt only — user still clicks Request a Call
         }
       } catch (e) {
+        failed = true;
+        setInput(text);
         setError(e instanceof Error ? e.message : 'Failed to reach Support Companion');
         setMessages((prev) => [
-          ...prev,
+          ...prev.filter((m) => m.id !== replyId),
           {
             id: `a-err-${Date.now()}`,
             role: 'assistant',
             content:
-              'I could not reach the AI right now. You can still raise a TA video or text request below.',
+              'AI chat is unavailable or its usage limit was reached. You can still raise a TA video or text request below.',
             createdAt: new Date().toISOString(),
             actions: [
               { type: 'ta_call', label: 'Request a Call', href: '/ta-help' },
@@ -290,7 +390,7 @@ export function SupportCompanion({ className }: SupportCompanionProps) {
         setSending(false);
       }
     },
-    [messages, sending, openTaRequest],
+    [image, sending, openTaRequest],
   );
 
   return (
@@ -338,7 +438,7 @@ export function SupportCompanion({ className }: SupportCompanionProps) {
               <p className="truncate text-[11px] text-[var(--text-muted)]">
                 {waitingCalls > 0
                   ? `${waitingCalls} video call request${waitingCalls === 1 ? '' : 's'} waiting`
-                  : 'Jobs · Courses · Pause/Restart · Live TA calls'}
+                  : 'Courses · Careers · Placements · TA requests'}
               </p>
             </div>
             <button
@@ -405,6 +505,15 @@ export function SupportCompanion({ className }: SupportCompanionProps) {
             >
               Request a Call
             </button>
+            <button
+              type="button"
+              onClick={() => void deleteHistory()}
+              disabled={sending}
+              className="rounded-full border border-[var(--border-theme)] bg-white px-2.5 py-1 text-[11px] font-medium text-[var(--text-muted)] hover:border-red-300 hover:text-red-700 disabled:opacity-50"
+              title="Chats are saved for 30 days"
+            >
+              Delete history
+            </button>
           </div>
 
           <div className="flex-1 space-y-4 overflow-y-auto px-3 py-4">
@@ -421,7 +530,7 @@ export function SupportCompanion({ className }: SupportCompanionProps) {
                 <div className={cn('max-w-[85%]', m.role === 'user' && 'text-right')}>
                   <div
                     className={cn(
-                      'rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed',
+                      'whitespace-pre-wrap rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed',
                       m.role === 'user'
                         ? 'rounded-br-md bg-green-700 text-white'
                         : 'rounded-bl-md bg-[var(--surface-panel)] text-[var(--text-theme)]',
@@ -429,6 +538,19 @@ export function SupportCompanion({ className }: SupportCompanionProps) {
                   >
                     {m.content}
                   </div>
+                  {m.sources && m.sources.length > 0 ? (
+                    <p className="mt-1 text-[10px] text-[var(--text-muted)]">
+                      Sources:{' '}
+                      {m.sources.map((source, index) => (
+                        <span key={source.title}>
+                          {index > 0 ? ', ' : null}
+                          <Link href={source.url} className="underline hover:text-green-800">
+                            {source.title}
+                          </Link>
+                        </span>
+                      ))}
+                    </p>
+                  ) : null}
                   {m.actions && m.actions.length > 0 ? (
                     <div className="mt-2 flex flex-col gap-1.5">
                       {m.actions.map((a) =>
@@ -462,7 +584,7 @@ export function SupportCompanion({ className }: SupportCompanionProps) {
                 ) : null}
               </div>
             ))}
-            {sending ? (
+            {sending && messages[messages.length - 1]?.role === 'user' ? (
               <div className="flex items-center gap-2 text-xs text-[var(--text-muted)]">
                 <div className="h-4 w-4 animate-spin rounded-full border-2 border-white/15 border-t-sky-400" />
                 Companion is typing…
@@ -499,6 +621,7 @@ export function SupportCompanion({ className }: SupportCompanionProps) {
               <textarea
                 ref={inputRef}
                 rows={2}
+                maxLength={1200}
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={(e) => {
@@ -507,7 +630,7 @@ export function SupportCompanion({ className }: SupportCompanionProps) {
                     void send(input);
                   }
                 }}
-                placeholder="Ask about jobs, courses, pause/restart…"
+                placeholder="Ask about a course, career, or placement…"
                 className="min-h-[44px] flex-1 resize-none rounded-lg border border-[var(--border-theme)] bg-white px-3 py-2.5 text-sm text-[var(--text-theme)] placeholder:text-[var(--text-muted)] focus:border-green-500 focus:outline-none focus:ring-2 focus:ring-green-500/25"
               />
               <button
@@ -518,8 +641,41 @@ export function SupportCompanion({ className }: SupportCompanionProps) {
                 Send
               </button>
             </div>
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <label className="cursor-pointer rounded-lg border border-[var(--border-theme)] px-2 py-1 text-xs font-semibold text-green-800">
+                Add screenshot
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg"
+                  className="sr-only"
+                  disabled={sending}
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    event.target.value = '';
+                    if (!file) return;
+                    if (!['image/png', 'image/jpeg'].includes(file.type) || file.size > 2 * 1024 * 1024) {
+                      setError('Choose a PNG or JPEG screenshot up to 2 MB.');
+                      return;
+                    }
+                    setError('');
+                    setImage(file);
+                  }}
+                />
+              </label>
+              {image ? (
+                <span className="text-xs text-[var(--text-muted)]">
+                  {image.name}{' '}
+                  <button type="button" onClick={() => setImage(null)} className="text-red-700">Remove</button>
+                </span>
+              ) : null}
+            </div>
+            {image ? (
+              <p className="mt-1 text-[10px] text-[var(--text-muted)]">
+                English text is read locally. Screenshots are not sent to the AI provider or attached to TA requests.
+              </p>
+            ) : null}
             <p className="mt-2 text-center text-[10px] text-[var(--text-muted)]">
-              Calls land in{' '}
+              20 messages per hour. Include the topic in each question. TA requests land in{' '}
               <Link href="/ta-help" className="text-green-700 hover:text-green-800">
                 TA Help → Waiting on TA
               </Link>

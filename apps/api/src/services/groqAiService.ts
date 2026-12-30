@@ -90,6 +90,17 @@ type ChatCompletionResponse = {
   message?: string;
 };
 
+export class GroqHttpError extends Error {
+  constructor(
+    readonly status: number,
+    readonly providerCode: string | undefined,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'GroqHttpError';
+  }
+}
+
 const GROQ_FETCH_TIMEOUT_MS = Number(process.env.GROQ_FETCH_TIMEOUT_MS || 120_000);
 
 function groqNetworkError(error: unknown, operation: string): Error {
@@ -104,9 +115,13 @@ function groqNetworkError(error: unknown, operation: string): Error {
   return new Error(`Groq ${operation} request failed: ${detail}`);
 }
 
-async function fetchGroq(body: Record<string, unknown>, apiKey: string): Promise<Response> {
+async function fetchGroq(
+  body: Record<string, unknown>,
+  apiKey: string,
+  timeoutMs = GROQ_FETCH_TIMEOUT_MS,
+): Promise<Response> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), GROQ_FETCH_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     return await fetch(`${GROQ_API_BASE}/chat/completions`, {
       method: 'POST',
@@ -116,12 +131,67 @@ async function fetchGroq(body: Record<string, unknown>, apiKey: string): Promise
     });
   } catch (err) {
     if (err instanceof Error && err.name === 'AbortError') {
-      throw new Error(`Groq request timed out after ${GROQ_FETCH_TIMEOUT_MS / 1000}s`);
+      throw new Error(`Groq request timed out after ${timeoutMs / 1000}s`);
     }
     throw groqNetworkError(err, 'chat');
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** Reads Groq's server-sent events, forwarding each text delta. The timeout covers the whole stream. */
+async function streamGroq(
+  body: Record<string, unknown>,
+  apiKey: string,
+  onToken: (text: string) => void,
+  timeoutMs = GROQ_FETCH_TIMEOUT_MS,
+): Promise<string> {
+  let response: Response;
+  try {
+    response = await fetch(`${GROQ_API_BASE}/chat/completions`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...body, stream: true }),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (err) {
+    throw groqNetworkError(err, 'chat');
+  }
+  if (!response.ok || !response.body) {
+    const data = (await response.json().catch(() => ({}))) as { error?: { message?: string; code?: string } };
+    throw new GroqHttpError(response.status, data.error?.code, data.error?.message || `Groq chat error (${response.status})`);
+  }
+
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let text = '';
+  let finished = false;
+  for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
+    buffer += decoder.decode(chunk, { stream: true });
+    const lines = buffer.split('\n');
+    buffer = lines.pop() ?? '';
+    for (const line of lines) {
+      if (!line.startsWith('data:')) continue;
+      const payload = line.slice(5).trim();
+      if (payload === '[DONE]') {
+        finished = true;
+        continue;
+      }
+      const event = JSON.parse(payload) as {
+        error?: { message?: string };
+        choices?: Array<{ delta?: { content?: string | null } }>;
+      };
+      if (event.error) throw new Error(event.error.message || 'Groq stream error');
+      const delta = event.choices?.[0]?.delta?.content;
+      if (delta) {
+        text += delta;
+        onToken(delta);
+      }
+    }
+  }
+  if (!finished) throw new Error('Groq stream ended early');
+  if (!text) throw new Error('Empty chat response from Groq');
+  return text;
 }
 
 export async function groqChatJson(system: string, user: string): Promise<string> {
@@ -144,7 +214,7 @@ export async function groqChat(
 
 export async function groqChatMessages(
   messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
-  options?: { model?: string; jsonMode?: boolean; temperature?: number },
+  options?: { model?: string; jsonMode?: boolean; temperature?: number; maxTokens?: number; timeoutMs?: number; reasoningEffort?: 'low' | 'medium' | 'high'; onToken?: (text: string) => void },
 ): Promise<string> {
   const apiKey = getGroqApiKey();
   const body: Record<string, unknown> = {
@@ -152,17 +222,24 @@ export async function groqChatMessages(
     temperature: options?.temperature ?? 0.3,
     messages,
   };
+  if (options?.maxTokens) body.max_tokens = options.maxTokens;
+  if (options?.reasoningEffort) body.reasoning_effort = options.reasoningEffort;
   if (options?.jsonMode) body.response_format = { type: 'json_object' };
+  if (options?.onToken) return streamGroq(body, apiKey, options.onToken, options.timeoutMs);
 
-  let response = await fetchGroq(body, apiKey);
-  let data = (await response.json()) as ChatCompletionResponse & { error?: { message?: string } };
+  let response = await fetchGroq(body, apiKey, options?.timeoutMs);
+  let data = (await response.json()) as ChatCompletionResponse & { error?: { message?: string; code?: string } };
   if (!response.ok && options?.jsonMode && data.error?.message?.toLowerCase().includes('response_format')) {
     delete body.response_format;
-    response = await fetchGroq(body, apiKey);
-    data = (await response.json()) as ChatCompletionResponse & { error?: { message?: string } };
+    response = await fetchGroq(body, apiKey, options?.timeoutMs);
+    data = (await response.json()) as ChatCompletionResponse & { error?: { message?: string; code?: string } };
   }
   if (!response.ok) {
-    throw new Error(data.error?.message || data.message || `Groq chat error (${response.status})`);
+    throw new GroqHttpError(
+      response.status,
+      typeof data.error?.code === 'string' ? data.error.code : undefined,
+      data.error?.message || data.message || `Groq chat error (${response.status})`,
+    );
   }
   const raw = data.choices?.[0]?.message?.content;
   if (!raw || typeof raw !== 'string') throw new Error('Empty chat response from Groq');

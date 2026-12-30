@@ -20,6 +20,9 @@ import { paymentRoutes } from './routes/payments';
 import { projectsRoutes } from './routes/projects';
 import { blogRoutes } from './routes/blog';
 import { companionRoutes } from './routes/companion';
+import { purgeExpiredMemory } from './services/companionMemory';
+import { warmCompanionModels } from './services/companionModels';
+import { checkCompanionLlm } from './services/companionOps';
 import { taHelpRoutes } from './routes/taHelp';
 import { videoRoutes } from './routes/videos';
 import { connectRedis, disconnectRedis } from './services/redisService';
@@ -118,6 +121,20 @@ app.use(errorHandler);
 
 connectRedis().catch(console.error);
 startContestLifecycleJob();
+
+warmCompanionModels().catch((error: Error) => {
+  console.error('[companion] local models unavailable:', error.message);
+});
+void checkCompanionLlm().then((llm) => {
+  if (llm.key !== 'ok' || !llm.modelAvailable) {
+    console.warn(JSON.stringify({ event: 'companion.alert', reason: 'llm_unavailable', ...llm }));
+  }
+});
+const purgeCompanionMemory = () => {
+  purgeExpiredMemory().catch((error: Error) => console.error('[companion] memory purge failed:', error.name));
+};
+purgeCompanionMemory();
+setInterval(purgeCompanionMemory, 60 * 60 * 1000).unref();
 
 let shuttingDown = false;
 
