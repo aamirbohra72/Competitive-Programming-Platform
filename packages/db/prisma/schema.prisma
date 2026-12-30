@@ -10,6 +10,43 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+/// Support Companion chat memory; rows expire after 30 days.
+model CompanionSession {
+  id        String             @id @default(uuid())
+  userId    String
+  user      User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime           @default(now())
+  updatedAt DateTime           @updatedAt
+  messages  CompanionMessage[]
+
+  @@index([userId, updatedAt])
+}
+
+model CompanionMessage {
+  id        String           @id @default(cuid())
+  sessionId String
+  session   CompanionSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  role      String
+  content   String
+  /// Only these messages may be sent to the language model as conversation history.
+  inContext Boolean          @default(false)
+  createdAt DateTime         @default(now())
+
+  @@index([sessionId, createdAt])
+  @@index([createdAt])
+}
+
+/// Public knowledge indexed by `npm run companion:ingest -w @codeforces/api`.
+model CompanionChunk {
+  id          String                     @id
+  title       String
+  url         String
+  content     String
+  contentHash String
+  embedding   Unsupported("vector(384)")
+  updatedAt   DateTime                   @updatedAt
+}
+
 enum UserRole {
   ADMIN
   USER
@@ -78,6 +115,7 @@ model User {
   taHelpRequests       TaHelpRequest[] @relation("TaHelpLearner")
   taHelpAssigned       TaHelpRequest[] @relation("TaHelpAssignee")
   taHelpReplies        TaHelpReply[]
+  companionSessions    CompanionSession[]
   acceptedSolutions    AcceptedSolution[]
 
   @@index([email])

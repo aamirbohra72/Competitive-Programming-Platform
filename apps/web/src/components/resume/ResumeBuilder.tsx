@@ -15,12 +15,18 @@ import {
 } from '@/types/resume';
 import { downloadResumePdf, pageEdgeGapPx } from './downloadResumePdf';
 import { computePreviewPageWindows, type ResumePageWindow } from './resumePreviewPagination';
+import { ResumeTailoringPanel } from './ResumeTailoringPanel';
+import {
+  applyTailoringChanges, emptyTailoringState, hasTailoringContent, loadTailoringState,
+  resumeRevision, validateTailoringResult, type TailoringState,
+} from './resumeTailoringState';
 import styles from './resume.module.css';
 
 /** A4 aspect ratio used for preview page frames */
 const A4_RATIO = 297 / 210;
 
 const storageKey = () => userScopedStorageKey('career-resume-builder-v1');
+const tailoringStorageKey = () => userScopedStorageKey('career-resume-tailoring-v1');
 
 type Props = {
   seedName?: string;
@@ -61,23 +67,25 @@ function loadStored(seedName?: string, seedRole?: string): Stored {
         data: createEmptyResume({ name: seedName, role: seedRole }),
       };
     }
+    const data: ResumeData = {
+      ...createEmptyResume({ name: seedName, role: seedRole }),
+      ...parsed.data,
+      achievements: parsed.data.achievements ?? [],
+    };
+    resumeRevision(data);
     return {
       templateId: parsed.templateId ?? null,
-      data: {
-        ...createEmptyResume({ name: seedName, role: seedRole }),
-        ...parsed.data,
-        achievements: parsed.data.achievements ?? createEmptyResume({ name: seedName, role: seedRole }).achievements,
-      },
+      data,
       score: parsed.score ?? null,
       issues: parsed.issues ?? [],
     };
   } catch {
-    return { templateId: null, data: createEmptyResume({ name: seedName, role: seedRole }) };
+    throw new Error('Could not read the saved original resume. Its browser record has not been overwritten.');
   }
 }
 
-function persist(state: Stored) {
-  localStorage.setItem(storageKey(), JSON.stringify(state));
+function persist(key: string, state: Stored) {
+  localStorage.setItem(key, JSON.stringify(state));
 }
 
 export function ResumeBuilder({ seedName, seedRole }: Props) {
@@ -85,7 +93,13 @@ export function ResumeBuilder({ seedName, seedRole }: Props) {
   const [templateId, setTemplateId] = useState<ResumeTemplateId | null>(null);
   const [showTemplates, setShowTemplates] = useState(false);
   const [pendingTemplate, setPendingTemplate] = useState<ResumeTemplateId>('classic');
-  const [data, setData] = useState<ResumeData>(() => createEmptyResume({ name: seedName, role: seedRole }));
+  const [original, setOriginal] = useState<ResumeData>(() => createEmptyResume({ name: seedName, role: seedRole }));
+  const [tailoring, setTailoring] = useState<TailoringState>(emptyTailoringState);
+  const [ownerKey, setOwnerKey] = useState<string | null>(null);
+  const [signedIn, setSignedIn] = useState(false);
+  const [generating, setGenerating] = useState(false);
+  const [storageBlocked, setStorageBlocked] = useState(false);
+  const [originalStorageBlocked, setOriginalStorageBlocked] = useState(false);
   const [score, setScore] = useState<number | null>(null);
   const [issues, setIssues] = useState<string[]>([]);
   const [improvements, setImprovements] = useState<string[]>([]);
@@ -96,12 +110,83 @@ export function ResumeBuilder({ seedName, seedRole }: Props) {
   const [notice, setNotice] = useState<string | null>(null);
   const printRef = useRef<HTMLDivElement>(null);
   const resumeFileRef = useRef<HTMLInputElement>(null);
+  const requestVersion = useRef(0);
+  const tailoringAbort = useRef<AbortController | null>(null);
+  const ownerRef = useRef<string | null>(null);
+  const tailoringRef = useRef(tailoring);
+  const originalRef = useRef(original);
+  const tailoredView = tailoring.activeView === 'tailored' && Boolean(tailoring.session?.draft);
+  const data = tailoredView && tailoring.session?.draft ? tailoring.session.draft : original;
+
+  const accountIsCurrent = () => {
+    if (storageKey() === ownerRef.current) return true;
+    setError('Your account changed. Reload this page before editing a resume.');
+    return false;
+  };
+
+  const commitTailoring = (next: TailoringState) => {
+    if (!accountIsCurrent()) return;
+    tailoringRef.current = next;
+    setTailoring(next);
+  };
+
+  const invalidateRequests = () => {
+    requestVersion.current += 1;
+    tailoringAbort.current?.abort();
+    tailoringAbort.current = null;
+    setGenerating(false);
+    setSuggesting(false);
+    setImporting(false);
+  };
+
+  const canReplaceSession = () => !tailoringRef.current.session ||
+    window.confirm('This will discard the current tailoring review and draft. Your original resume is preserved. Continue?');
+
+  const requestIsCurrent = (version: number, account: string | null) =>
+    requestVersion.current === version && ownerRef.current === account && storageKey() === account;
+
+  const replaceOriginal = (next: ResumeData) => {
+    originalRef.current = next;
+    setOriginal(next);
+    commitTailoring({ ...emptyTailoringState(), jobDescription: tailoringRef.current.jobDescription });
+  };
 
   useEffect(() => {
     const loadAccountResume = () => {
-      const stored = loadStored(seedName, seedRole);
+      requestVersion.current += 1;
+      tailoringAbort.current?.abort();
+      tailoringAbort.current = null;
+      const key = storageKey();
+      ownerRef.current = key;
+      setOwnerKey(key);
+      setGenerating(false);
+      setSuggesting(false);
+      setImporting(false);
+      setError(null);
+      setNotice(null);
+      setImprovements([]);
+      let stored: Stored;
+      try {
+        stored = loadStored(seedName, seedRole);
+        setOriginalStorageBlocked(false);
+      } catch {
+        stored = { templateId: null, data: createEmptyResume({ name: seedName, role: seedRole }) };
+        setOriginalStorageBlocked(true);
+      }
       setTemplateId(stored.templateId);
-      setData(stored.data);
+      originalRef.current = stored.data;
+      setOriginal(stored.data);
+      let next = emptyTailoringState();
+      try {
+        setSignedIn(Boolean(getToken()));
+        next = loadTailoringState(localStorage.getItem(tailoringStorageKey()), stored.data);
+        setStorageBlocked(false);
+      } catch {
+        setStorageBlocked(true);
+        setError('Could not read the saved tailoring draft. It has not been overwritten. Reset local tailoring data to continue, or check browser storage permissions.');
+      }
+      tailoringRef.current = next;
+      setTailoring(next);
       setScore(stored.score ?? null);
       setIssues(stored.issues ?? []);
       setShowTemplates(!stored.templateId);
@@ -110,18 +195,54 @@ export function ResumeBuilder({ seedName, seedRole }: Props) {
     };
     loadAccountResume();
     window.addEventListener('auth-changed', loadAccountResume);
-    return () => window.removeEventListener('auth-changed', loadAccountResume);
+    const accountStorageChanged = (event: StorageEvent) => {
+      if (event.key === 'user' || event.key === 'token' || event.key === null) loadAccountResume();
+    };
+    window.addEventListener('storage', accountStorageChanged);
+    return () => {
+      requestVersion.current += 1;
+      tailoringAbort.current?.abort();
+      window.removeEventListener('auth-changed', loadAccountResume);
+      window.removeEventListener('storage', accountStorageChanged);
+    };
   }, [seedName, seedRole]);
 
   useEffect(() => {
-    if (!hydrated) return;
-    persist({ templateId, data, score, issues });
-  }, [hydrated, templateId, data, score, issues]);
+    if (!hydrated || !ownerKey || originalStorageBlocked || storageKey() !== ownerKey) return;
+    try {
+      persist(ownerKey, { templateId, data: original, score, issues });
+    } catch {
+      setError('Could not save your original resume in this browser. Keep this page open and download a PDF before leaving; check browser storage permissions or available space.');
+    }
+  }, [hydrated, ownerKey, originalStorageBlocked, templateId, original, score, issues]);
+
+  useEffect(() => {
+    if (!hydrated || !ownerKey || originalStorageBlocked || storageBlocked || storageKey() !== ownerKey) return;
+    try {
+      localStorage.setItem(tailoringStorageKey(), JSON.stringify(tailoring));
+    } catch {
+      setStorageBlocked(true);
+      setError('Could not save the tailored draft. It is still available on this page. Download it before leaving, or free browser storage and retry.');
+    }
+  }, [hydrated, ownerKey, tailoring, storageBlocked, originalStorageBlocked]);
 
   const completeness = useMemo(() => resumeCompleteness(data), [data]);
+  const feedbackScore = tailoredView ? null : score;
+  const feedbackIssues = tailoredView ? [] : issues;
 
   const update = <K extends keyof ResumeData>(key: K, value: ResumeData[K]) => {
-    setData((prev) => ({ ...prev, [key]: value }));
+    if (!accountIsCurrent()) return;
+    if (tailoredView && tailoring.session?.draft) {
+      invalidateRequests();
+      commitTailoring({
+        ...tailoring,
+        session: { ...tailoring.session, draft: { ...data, [key]: value }, manuallyEdited: true },
+      });
+    } else {
+      if (!canReplaceSession()) return;
+      invalidateRequests();
+      replaceOriginal({ ...original, [key]: value });
+    }
   };
 
   const applyTemplate = () => {
@@ -130,23 +251,29 @@ export function ResumeBuilder({ seedName, seedRole }: Props) {
   };
 
   const getSuggestions = async () => {
+    if (!accountIsCurrent() || tailoredView || suggesting || importing || !canReplaceSession()) return;
+    const version = ++requestVersion.current;
+    const account = ownerRef.current;
+    tailoringAbort.current?.abort();
+    setGenerating(false);
     setSuggesting(true);
     setError(null);
     try {
-      const res = await api.post<ResumeSuggestions>('/careers/resume/suggest', data);
-      setData(res.resume);
+      const res = await api.post<ResumeSuggestions>('/careers/resume/suggest', original);
+      if (!requestIsCurrent(version, account)) return;
+      replaceOriginal(res.resume);
       setScore(res.score);
       setIssues(res.criticalIssues ?? []);
       setImprovements(res.improvements ?? []);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to get suggestions');
+      if (requestIsCurrent(version, account)) setError(err instanceof Error ? err.message : 'Failed to get suggestions');
     } finally {
-      setSuggesting(false);
+      if (requestIsCurrent(version, account)) setSuggesting(false);
     }
   };
 
   const importResume = async (file?: File) => {
-    if (!file) return;
+    if (!file || !accountIsCurrent() || tailoredView || suggesting || importing) return;
     if (!getToken()) {
       setError('Sign in to import and save a resume.');
       if (resumeFileRef.current) resumeFileRef.current.value = '';
@@ -163,6 +290,14 @@ export function ResumeBuilder({ seedName, seedRole }: Props) {
       return;
     }
 
+    if (!canReplaceSession()) {
+      if (resumeFileRef.current) resumeFileRef.current.value = '';
+      return;
+    }
+    const version = ++requestVersion.current;
+    const account = ownerRef.current;
+    tailoringAbort.current?.abort();
+    setGenerating(false);
     setImporting(true);
     setError(null);
     setNotice(null);
@@ -170,16 +305,114 @@ export function ResumeBuilder({ seedName, seedRole }: Props) {
       const formData = new FormData();
       formData.append('resume', file);
       const result = await api.postForm<{ resume: ResumeData }>('/careers/resume/import', formData);
-      setData(result.resume);
+      if (!requestIsCurrent(version, account)) return;
+      replaceOriginal(result.resume);
       setScore(null);
       setIssues([]);
       setImprovements([]);
       setNotice('Resume imported. Review every field for accuracy before using or sharing it.');
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not import this resume.');
+      if (requestIsCurrent(version, account)) setError(cause instanceof Error ? cause.message : 'Could not import this resume.');
     } finally {
-      setImporting(false);
+      if (requestIsCurrent(version, account)) setImporting(false);
       if (resumeFileRef.current) resumeFileRef.current.value = '';
+    }
+  };
+
+  const changeJobDescription = (value: string) => {
+    if (!canReplaceSession()) return;
+    invalidateRequests();
+    commitTailoring({ ...emptyTailoringState(), jobDescription: value });
+    setError(null);
+    setNotice(null);
+  };
+
+  const generateTailoring = async () => {
+    if (!accountIsCurrent() || generating || suggesting || importing || storageBlocked || originalStorageBlocked) return;
+    if (!getToken()) {
+      setError('Sign in to tailor your resume to a job description.');
+      return;
+    }
+    const jobDescription = tailoringRef.current.jobDescription.trim();
+    const source = originalRef.current;
+    if (jobDescription.length < 100 || jobDescription.length > 20_000 || !hasTailoringContent(source)) {
+      setError('Paste a job description of 100-20,000 characters and add a summary or resume bullet first.');
+      return;
+    }
+    if (new TextEncoder().encode(JSON.stringify(source)).length > 100 * 1024) {
+      setError('Your resume is too large to tailor. Reduce its content to 100 KB or less.');
+      return;
+    }
+    if (tailoringRef.current.session &&
+        !window.confirm('Replace the latest suggestions and tailored draft if generation succeeds? Your original is preserved.')) return;
+    const version = ++requestVersion.current;
+    const account = ownerRef.current;
+    const controller = new AbortController();
+    tailoringAbort.current = controller;
+    setGenerating(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const raw = await api.post<unknown>('/careers/resume/tailor', { resume: source, jobDescription }, {
+        timeoutMs: 135_000, signal: controller.signal,
+      });
+      if (!requestIsCurrent(version, account) || !getToken()) return;
+      const result = validateTailoringResult(raw, source);
+      commitTailoring({
+        version: 1, jobDescription, activeView: 'original',
+        session: {
+          original: source, sourceRevision: resumeRevision(source), jobDescription, result,
+          selectedIds: [], appliedIds: [], draft: null, manuallyEdited: false,
+        },
+      });
+      setNotice('Suggestions are ready. Select edits after checking every claim; your original resume is unchanged.');
+    } catch (cause) {
+      if (requestIsCurrent(version, account)) {
+        setError(cause instanceof Error && cause.name !== 'ZodError'
+          ? cause.message : 'The AI returned invalid suggestions. Your resume is unchanged. Please retry.');
+      }
+    } finally {
+      if (tailoringAbort.current === controller) tailoringAbort.current = null;
+      if (requestIsCurrent(version, account)) setGenerating(false);
+    }
+  };
+
+  const applySelectedChanges = () => {
+    const session = tailoring.session;
+    if (!session || !session.selectedIds.length) return;
+    if (session.manuallyEdited && !window.confirm('Rebuild the tailored draft from selected suggestions? This replaces manual draft edits, not your original.')) return;
+    try {
+      if (session.sourceRevision !== resumeRevision(original)) throw new Error('Your original has changed. Generate fresh suggestions.');
+      const draft = applyTailoringChanges(session.original, session.result, session.selectedIds);
+      commitTailoring({
+        ...tailoring, activeView: 'tailored',
+        session: { ...session, draft, appliedIds: [...session.selectedIds], manuallyEdited: false },
+      });
+      setError(null);
+      setNotice('Selected edits applied to the tailored draft. Your original is preserved.');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not apply the selected edits.');
+    }
+  };
+
+  const discardTailoring = () => {
+    if (!canReplaceSession()) return;
+    invalidateRequests();
+    commitTailoring({ ...emptyTailoringState(), jobDescription: tailoring.jobDescription });
+    setNotice('Tailoring session discarded. Your original resume is unchanged.');
+  };
+
+  const resetTailoringStorage = () => {
+    if (!accountIsCurrent()) return;
+    if (!window.confirm('Remove saved local tailoring data and the latest draft? Your original resume is not removed.')) return;
+    try {
+      localStorage.removeItem(tailoringStorageKey());
+      invalidateRequests();
+      commitTailoring(emptyTailoringState());
+      setStorageBlocked(false);
+      setError(null);
+    } catch {
+      setError('Browser storage is still unavailable. Allow storage access and try again. Your in-memory draft has not been removed.');
     }
   };
 
@@ -192,7 +425,7 @@ export function ResumeBuilder({ seedName, seedRole }: Props) {
     setDownloading(true);
     setError(null);
     try {
-      await downloadResumePdf(el, data.fullName);
+      await downloadResumePdf(el, `${data.fullName}${tailoredView ? '-tailored' : ''}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to download PDF');
     } finally {
@@ -224,13 +457,13 @@ export function ResumeBuilder({ seedName, seedRole }: Props) {
             hidden
             onChange={(event) => void importResume(event.currentTarget.files?.[0])}
           />
-          <button type="button" className={styles.btnGhost} onClick={() => resumeFileRef.current?.click()} disabled={importing}>
+          <button type="button" className={styles.btnGhost} onClick={() => resumeFileRef.current?.click()} disabled={importing || suggesting || tailoredView}>
             <FileUp size={15} aria-hidden="true" />{importing ? 'Importing PDF…' : 'Import PDF'}
           </button>
           <button type="button" className={styles.btnGhost} onClick={() => setShowTemplates(true)}>
             Change Template
           </button>
-          <button type="button" className={styles.btnPrimary} onClick={getSuggestions} disabled={suggesting}>
+          <button type="button" className={styles.btnPrimary} onClick={getSuggestions} disabled={suggesting || importing || tailoredView}>
             {suggesting ? 'Getting suggestions…' : 'Get Suggestions'}
           </button>
           <button
@@ -248,23 +481,54 @@ export function ResumeBuilder({ seedName, seedRole }: Props) {
         PDF text is sent to the configured AI provider for extraction. Review extracted details; missing information is left blank.
       </p>
 
-      {(issues.length > 0 || completeness.needsWork.length > 0) && (
-        <div className={`${styles.alert} ${styles.alertWarn} ${styles.noPrint}`} style={{ marginTop: '0.75rem' }}>
-          Your resume needs critical checks.
-          {issues.length > 0
-            ? ` ${issues.join(' ')}`
-            : ' Resume needs to be improved in multiple areas — fill summary, skills, and stronger bullets.'}
+      <ResumeTailoringPanel
+        key={ownerKey}
+        state={tailoring}
+        original={original}
+        signedIn={signedIn}
+        generating={generating}
+        busy={importing || suggesting || originalStorageBlocked}
+        storageBlocked={storageBlocked}
+        onJobDescription={changeJobDescription}
+        onGenerate={() => void generateTailoring()}
+        onSelect={(id, selected) => {
+          if (!tailoring.session) return;
+          const selectedIds = tailoring.session.selectedIds.filter((value) => value !== id);
+          if (selected) selectedIds.push(id);
+          commitTailoring({ ...tailoring, session: { ...tailoring.session, selectedIds } });
+        }}
+        onApply={applySelectedChanges}
+        onDiscard={discardTailoring}
+        onView={(activeView) => commitTailoring({ ...tailoring, activeView })}
+        onResetStorage={resetTailoringStorage}
+      />
+
+      {originalStorageBlocked && (
+        <div className={`${styles.alert} ${styles.alertWarn} ${styles.noPrint}`} role="alert">
+          Your saved original could not be read and has not been overwritten. Browser saving and tailoring
+          are paused. Check browser storage permissions or restore the original browser record, then reload.
+          You can still edit this temporary resume and download a PDF.
         </div>
       )}
 
-      {score != null && issues.length === 0 && (
+      {(feedbackIssues.length > 0 || completeness.needsWork.length > 0) && (
+        <div className={`${styles.alert} ${styles.alertWarn} ${styles.noPrint}`} role="alert" style={{ marginTop: '0.75rem' }}>
+          Resume review:
+          {feedbackIssues.length > 0
+            ? ` ${feedbackIssues.join(' ')}`
+            : ` Check these sections: ${completeness.needsWork.join(', ')}.`}
+          {' '}This review does not block JD-based tailoring.
+        </div>
+      )}
+
+      {feedbackScore != null && feedbackIssues.length === 0 && (
         <div className={`${styles.alert} ${styles.alertOk} ${styles.noPrint}`} style={{ marginTop: '0.75rem' }}>
-          Resume estimate {score}/100. Keep refining bullets with measurable outcomes.
+          Resume estimate {feedbackScore}/100. Keep refining bullets with measurable outcomes.
         </div>
       )}
 
       {error && (
-        <div className={`${styles.alert} ${styles.alertWarn} ${styles.noPrint}`} style={{ marginTop: '0.75rem' }}>
+        <div className={`${styles.alert} ${styles.alertWarn} ${styles.noPrint}`} role="alert" style={{ marginTop: '0.75rem' }}>
           {error}
         </div>
       )}
@@ -595,10 +859,10 @@ export function ResumeBuilder({ seedName, seedRole }: Props) {
 
           <div className={styles.feedbackBar}>
             <span>Your resume is compiled for feedback</span>
-            <span className={styles.score}>{score != null ? `Score ${score}` : 'Draft'}</span>
+            <span className={styles.score}>{feedbackScore != null ? `Score ${feedbackScore}` : 'Draft'}</span>
           </div>
 
-          {improvements.length > 0 && (
+          {!tailoredView && improvements.length > 0 && (
             <div className={styles.sectionCard}>
               <p className={styles.sectionTitle}>Suggestions</p>
               <ul className={styles.bullets} style={{ color: '#c4c4c4' }}>

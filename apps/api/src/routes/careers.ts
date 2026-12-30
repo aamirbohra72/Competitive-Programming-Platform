@@ -2,6 +2,7 @@ import { NextFunction, Request, Response, Router } from 'express';
 import multer from 'multer';
 import { careersController } from '../controllers/careersController';
 import { authenticate } from '../middleware/auth';
+import { resumeAiRateLimit } from '../middleware/companionRateLimit';
 
 export const careersRoutes = Router();
 const resumeUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024, files: 1 } });
@@ -26,8 +27,11 @@ careersRoutes.get('/hub', (req, res, next) => {
 careersRoutes.post('/hub/refresh', (req, res, next) => {
   void careersController.refreshHub(req, res).catch(next);
 });
-careersRoutes.post('/resume/suggest', (req, res, next) => {
+careersRoutes.post('/resume/suggest', resumeAiRateLimit, (req, res, next) => {
   void careersController.suggestResume(req, res).catch(next);
+});
+careersRoutes.post('/resume/tailor', authenticate, resumeAiRateLimit, (req, res, next) => {
+  void careersController.tailorResume(req, res).catch(next);
 });
 careersRoutes.post('/resume/import', authenticate, parseResumeUpload, (req, res, next) => {
   void careersController.importResume(req, res).catch(next);

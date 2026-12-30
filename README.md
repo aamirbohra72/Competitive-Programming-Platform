@@ -19,6 +19,39 @@ codeforces-platform/
 
 ## 🚀 Getting Started
 
+### JD-based resume tailoring
+
+Open **Placement Support > My Resume > Tailor to Job Description**:
+
+1. Build/import your original resume, then paste a job description (100-20,000 characters).
+2. Sign in, review the AI-provider disclosure, and explicitly agree before generating suggestions.
+3. Review the before/after edits and supporting resume evidence. Missing qualifications appear as gaps,
+   not invented skills or experience. Select only accurate edits and choose **Apply selected changes**.
+4. Switch between **Original** and **Tailored**, refine the draft, and download the active version as PDF.
+   Tailored downloads use a `-tailored-resume.pdf` filename suffix.
+
+The API requires its existing server-only `GROQ_API_KEY` and uses `GROQ_CHAT_MODEL` when configured.
+`POST /api/careers/resume/tailor` requires authentication. It shares a Redis-backed limit with
+`/resume/suggest` of 10 calls per user (per IP when signed out) and 50 per IP per hour; both
+return 503 if Redis is unavailable. Unavailable AI returns an explicit error
+rather than a heuristic "tailored" resume. No new dependency or database migration is needed.
+Tailoring requests use JSON output mode and an explicit edit contract. Unchanged suggestions are
+omitted with a warning; edits with invalid targets, unsupported skills, or mismatched source text
+are still rejected. If Groq cannot produce JSON in JSON mode, tailoring retries once without that mode
+and validates the result against the same rules. Provider diagnostics log only static reasons, HTTP
+status, and schema codes, not provider responses, resumes, or JDs.
+
+Only the original and latest tailored draft are retained, in user-scoped storage in the current browser.
+There is no account/cloud synchronization, and clearing browser data removes drafts. Shared-device users
+can access browser storage. The professional content and JD are sent to Groq with contact fields excluded
+and known contact values redacted from free text; remove sensitive information before submitting.
+AI evidence references do not guarantee factual accuracy: manually verify every claim.
+
+V1 supports summary/bullet rewrites and reordering existing skills/tools. It does not import JDs from files
+or URLs, create missing qualifications, save multiple job versions, or guarantee an ATS score. Original
+edits/import/generic suggestions invalidate an existing tailoring session after confirmation; generic
+suggestions and import are disabled on the Tailored view to avoid replacing the draft.
+
 ### Prerequisites
 
 - Node.js 18+ and npm
@@ -245,13 +278,14 @@ npm run format           # Format code with Prettier
 
 ## Deploy to Render
 
-The root [render.yaml](render.yaml) Blueprint creates the API, Next.js web service, and PostgreSQL database. In Render, choose **New > Blueprint** and connect this repository. The Blueprint generates `JWT_SECRET` and prompts for these values:
+The root [render.yaml](render.yaml) Blueprint creates the API, Next.js web service, PostgreSQL database, and a Key Value (Redis) instance. In Render, choose **New > Blueprint** and connect this repository. The Blueprint generates `JWT_SECRET` and prompts for these values:
 
+- `GROQ_API_KEY` for the API
 - `CLERK_SECRET_KEY` for both services (use the same Clerk secret in each prompt)
 - `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` for the web service
 - `BREVO_API_KEY` and `BREVO_SENDER_EMAIL` for production OTP email. Use a Brevo HTTP API key (`xkeysib-`), not its SMTP key, because Free Render services restrict SMTP ports.
 
-The API applies Prisma migrations before starting. Push `render.yaml` and the app changes to your Git provider, then create the Blueprint. Set the Clerk production domain/redirect URLs to the generated web-service URL.
+The API applies Prisma migrations and then indexes the Support Companion content before starting; if indexing fails the API still starts and the chatbot hands questions to a TA. Indexing and answering run local AI models, which may not fit in the 512 MB of a Free web service; this has not been measured. Push `render.yaml` and the app changes to your Git provider, then create the Blueprint. Set the Clerk production domain/redirect URLs to the generated web-service URL.
 
 This Blueprint uses Render's Free plans for a test deployment. Free web services spin down after 15 minutes idle, and a Free Postgres database expires 30 days after creation; upgrade the database and services for persistent production use. Payments and Mistral-backed features are disabled until you configure their credentials. Code execution is Docker-based and will remain unavailable on standard Render services, even though the site and API can run. `JUDGE_ENABLED=false` only bypasses the Docker readiness check.
 
@@ -302,4 +336,69 @@ MIT
 ## 📞 Support
 
 For issues and questions, please open an issue on the repository.
+
+### Support Companion
+
+Signed-in learners can ask about course information, career guidance, and placements.
+Payment, billing, refunds, technical issues, and other support are routed to human TA
+text or call requests; the chatbot cannot approve or perform payments or refunds.
+Existing checkout is unchanged. A video request records a preferred slot; it does not
+automatically schedule or start a call.
+
+AI chat requires Redis (`REDIS_URL`, default `redis://127.0.0.1:6379`) and Groq
+(`GROQ_API_KEY`). If Redis is unavailable, chat fails closed but TA requests remain
+available. Chat is limited to 20 messages per signed-in user and 100 per IP per hour,
+including cached and human-routing responses. Exact AI answers are cached per user for
+10 minutes; avoid putting passwords, payment details, or other sensitive information
+in chat. Topic routing uses keyword checks and AI instructions, not a perfect
+classifier. Run `npm run test:companion -w @codeforces/api` for
+focused checks; set `COMPANION_TEST_REDIS_URL` and `REDIS_URL` to the same isolated
+Redis instance to include the rate-limit integration checks. The model defaults to
+`openai/gpt-oss-20b`; override it with `GROQ_CHAT_MODEL`.
+
+**Operations.** If Groq fails, times out (`COMPANION_LLM_TIMEOUT_MS`, default 15 s) or
+returns an invalid answer, learners get the closest verified content and a TA handoff
+instead of an error. A rejected key or missing model (or three consecutive failures)
+pauses model calls for 60 seconds. `COMPANION_DAILY_LLM_LIMIT` (default 500) caps calls
+per UTC day. Text answers stream as server-sent events (`token`, then `done`) when the
+request sends `Accept: text/event-stream`; otherwise the API returns JSON. Reverse
+proxies must not buffer these responses. Admins can read `GET /api/companion/status` for key and model health,
+index size, circuit state, calls used and today's counters. Alert on `companion.alert`
+log events. Circuit state is per API process.
+
+**Knowledge and retrieval.** Answers are grounded in public content only (course
+catalog, course details, roadmaps), stored in PostgreSQL with pgvector. Content is
+split at topic changes (similarity chunking), embedded locally with
+`all-MiniLM-L6-v2`, searched by cosine similarity, then reranked locally with
+`ms-marco-MiniLM-L-6-v2`; passages below the relevance cut-off are dropped. If nothing
+relevant remains for a course question, the bot says so without calling Groq. Build or
+refresh the index after content changes with
+`npm run companion:ingest -w @codeforces/api`, and check it with
+`npm run eval:retrieval -w @codeforces/api`. The models download on first use; behind a
+TLS-inspecting proxy, set `NODE_EXTRA_CA_CERTS` to your CA bundle.
+
+**Memory.** Signed-in chats are stored for 30 days so follow-up questions work.
+Messages that appear to contain credentials, payment, or personal details are replaced
+with a placeholder. Learners can delete their history from the chat panel
+(`DELETE /api/companion/memory`); expired messages are purged hourly.
+
+The coordinator selects course, career, and placement specialists. Mixed requests
+receive available guidance plus a human handoff for payment, refund, or technical
+issues. One PNG/JPEG screenshot (up to 2 MB and 4 megapixels) can accompany a
+question. English OCR runs locally using bundled Tesseract data; the screenshot and
+recognized text are not sent to Groq, cached, or included in TA requests. Screenshot
+answers use limited local keyword matching and trusted catalog facts, not visual AI;
+unreadable text or ambiguous questions may require clarification. Human escalation
+requires the learner to submit the TA form, and screenshots are not attached.
+
+Run `npm run eval:companion -w @codeforces/api` for the maintained routing and
+escalation examples. Completed chat and screenshot requests emit structured
+`companion.request` events with route, specialist labels, outcome, duration, and
+retrieval metrics (chunk count, top score, history length, whether Groq was called);
+the events do not include messages, screenshot content, user IDs, or IP addresses.
+Screenshot questions do not use vector retrieval. Live job listings can become outdated.
+
+The database needs pgvector (enabled by migration `20261230131000_enable_pgvector`; on
+Neon this is per database). Run `npm run db:migrate`, verify with
+`npm run check:pgvector -w @codeforces/api`, then run the ingest command above.
 

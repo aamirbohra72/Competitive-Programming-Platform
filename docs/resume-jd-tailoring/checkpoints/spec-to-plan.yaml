@@ -1,0 +1,32 @@
+metadata:
+  generated: "2026-11-16"
+  source_spec: "../plan.md#requirements (request and confirmed scope)"
+  target_plan: "../plan.md"
+summary:
+  total_requirements: 7
+  covered_requirements: 7
+  missing_requirements: 0
+  coverage_percentage: 100.0
+requirements:
+  - req_id: REQ-001
+    plan_items: [P2.1, P3.1, P4.1]
+  - req_id: REQ-002
+    plan_items: [P1.1, P2.1, P3.1, P4.1]
+  - req_id: REQ-003
+    plan_items: [P1.1, P1.2, P3.1, P3.2, P4.1]
+  - req_id: REQ-004
+    plan_items: [P1.2, P3.2, P4.1]
+  - req_id: REQ-005
+    plan_items: [P1.2, P3.2, P4.1]
+  - req_id: REQ-006
+    plan_items: [P1.1, P2.1, P3.1, P4.1]
+  - req_id: REQ-007
+    plan_items: [P1.1, P1.2, P2.1, P3.1, P3.2, P4.1]
+missing_requirements: []
+orphan_plan_items: []
+validation:
+  passed: true
+  errors: []
+  warnings:
+    - "Coverage only; not an implementation or migration gate approval."
+    - "No separate upstream spec, constitution, topology, or design artifacts supplied."

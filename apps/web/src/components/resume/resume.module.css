@@ -1,3 +1,118 @@
+.tailoring {
+  margin-top: 1rem;
+  padding: 1rem;
+  border: 1px solid var(--border-theme);
+  border-radius: 12px;
+  background: var(--surface-raised);
+  color: var(--text-theme);
+}
+
+.tailoringHeading {
+  cursor: pointer;
+  font-weight: 650;
+}
+
+.tailoringHelp {
+  color: var(--text-theme-muted, #9ca3af);
+  font-size: 0.82rem;
+  line-height: 1.5;
+  margin: 0.65rem 0;
+}
+
+.tailoringJd {
+  min-height: 150px;
+}
+
+.tailoringCheck {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  font-size: 0.85rem;
+  line-height: 1.5;
+}
+
+.tailoringCheck input {
+  margin-top: 0.3rem;
+  flex-shrink: 0;
+  accent-color: #22c55e;
+}
+
+.tailoringActions,
+.tailoringViews {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem;
+  margin-top: 0.85rem;
+}
+
+.tailoringViews button[aria-pressed='true'] {
+  border-color: #22c55e;
+  background: rgba(34, 197, 94, 0.12);
+}
+
+.tailoringResults {
+  border-top: 1px solid var(--border-theme);
+  padding-top: 1rem;
+  margin-top: 1rem;
+}
+
+.tailoringGroup {
+  border: 0;
+  padding: 0;
+  margin: 1rem 0;
+  min-width: 0;
+}
+
+.tailoringGroup legend {
+  font-size: 0.9rem;
+  font-weight: 650;
+}
+
+.tailoringChange {
+  border: 1px solid var(--border-theme);
+  border-radius: 8px;
+  padding: 0.85rem;
+  margin-top: 0.65rem;
+  overflow-wrap: anywhere;
+}
+
+.tailoringDiff {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 0.75rem;
+  margin-top: 0.75rem;
+  font-size: 0.85rem;
+  line-height: 1.5;
+}
+
+.tailoringDiff > div {
+  background: var(--surface-panel);
+  border-radius: 6px;
+  padding: 0.65rem;
+  white-space: pre-wrap;
+}
+
+.tailoringDiff p {
+  margin: 0;
+}
+
+.tailoringEvidence,
+.tailoringGaps {
+  font-size: 0.83rem;
+  line-height: 1.5;
+  margin-top: 0.75rem;
+  overflow-wrap: anywhere;
+}
+
+.tailoringEvidence summary {
+  cursor: pointer;
+}
+
+.tailoringGaps h4 {
+  margin-bottom: 0.3rem;
+}
+
 .builder {
   display: grid;
   grid-template-columns: minmax(280px, 360px) minmax(0, 1fr);

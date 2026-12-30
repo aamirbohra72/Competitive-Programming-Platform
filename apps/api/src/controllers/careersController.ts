@@ -3,6 +3,7 @@ import { createRequire } from 'node:module';
 import { AuthRequest } from '../middleware/auth';
 import { getCareersHub, invalidateCareersHub, normalizeCareerProfile } from '../services/careersJobsService';
 import { extractResumeFromText, suggestResumeImprovements, type ResumeData } from '../services/resumeLlmService';
+import { tailorResumeToJobDescription } from '../services/resumeTailoringService';
 import { AppError } from '../lib/errors';
 
 export const careersController = {
@@ -37,6 +38,43 @@ export const careersController = {
     const body = (req.body ?? {}) as ResumeData;
     const suggestions = await suggestResumeImprovements(body);
     res.json(suggestions);
+  },
+
+  async tailorResume(req: AuthRequest, res: Response): Promise<void> {
+    try {
+      const result = await tailorResumeToJobDescription(req.body);
+      res.json(result);
+    } catch (error) {
+      const code = error instanceof Error ? error.message : '';
+      if (code === 'TAILOR_INVALID_INPUT') {
+        throw new AppError('TAILOR_INVALID_INPUT', 400, 'Provide a valid resume and a job description of 100 to 20,000 characters.');
+      }
+      if (code === 'GROQ_API_KEY_MISSING') {
+        throw new AppError('TAILOR_AI_NOT_CONFIGURED', 503, 'Resume tailoring is unavailable because the AI provider is not configured.');
+      }
+      if (code === 'TAILOR_RATE_LIMITED') {
+        throw new AppError('TAILOR_PROVIDER_RATE_LIMITED', 503, 'Resume tailoring is temporarily rate-limited. Please wait and try again.');
+      }
+      if (code === 'TAILOR_PROVIDER_UNAVAILABLE') {
+        throw new AppError('TAILOR_PROVIDER_UNAVAILABLE', 503, 'Resume tailoring is temporarily unavailable. Please try again later.');
+      }
+      if (code === 'TAILOR_PROVIDER_AUTH') {
+        throw new AppError('TAILOR_PROVIDER_AUTH', 503, 'The AI provider rejected its credentials. Check the API server configuration.');
+      }
+      if (code === 'TAILOR_PROVIDER_INPUT_TOO_LARGE') {
+        throw new AppError('TAILOR_PROVIDER_INPUT_TOO_LARGE', 400, 'The resume and job description are too long for the AI model. Shorten them and try again.');
+      }
+      if (code === 'TAILOR_PROVIDER_TLS') {
+        throw new AppError('TAILOR_PROVIDER_TLS', 503, 'The API cannot verify the AI provider certificate. On Windows, restart with npm run dev:windows-ca.');
+      }
+      if (code === 'TAILOR_PROVIDER_TIMEOUT') {
+        throw new AppError('TAILOR_PROVIDER_TIMEOUT', 503, 'The AI provider timed out. Please try again.');
+      }
+      if (code === 'TAILOR_MODEL_INVALID') {
+        throw new AppError('TAILOR_MODEL_INVALID', 502, 'The AI provider returned an invalid tailoring result. Please retry.');
+      }
+      throw new AppError('TAILOR_FAILED', 502, 'Resume tailoring failed. Please retry.');
+    }
   },
 
   async importResume(req: AuthRequest, res: Response): Promise<void> {
